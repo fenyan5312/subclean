@@ -1,0 +1,16 @@
+.alma-snapshots
+
+# 构建产物
+/bin/
+*.exe
+*.test
+
+# 运行时数据（短链、上传配置、规则缓存）
+/data/
+/.runtime/
+
+# 编辑器
+/.idea/
+/.vscode/
+*.swp
+.DS_Store

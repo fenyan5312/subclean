@@ -1,0 +1,11 @@
+* text=auto eol=lf
+
+# 内置规则与方案快照按原始字节保存，避免换行归一化改变内容
+*.ini -text
+*.list -text
+*.srs -text
+
+# 二进制
+*.exe binary
+*.png binary
+*.jpg binary

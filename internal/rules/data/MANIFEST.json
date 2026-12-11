@@ -1,0 +1,111 @@
+{
+  "generatedAt": "2026-12-11T15:18:47.330Z",
+  "inis": [
+    {
+      "name": "ACL4SSR.ini",
+      "bytes": 2018
+    },
+    {
+      "name": "ACL4SSR_BackCN.ini",
+      "bytes": 1322
+    },
+    {
+      "name": "ACL4SSR_Mini.ini",
+      "bytes": 1470
+    },
+    {
+      "name": "ACL4SSR_Mini_Fallback.ini",
+      "bytes": 1599
+    },
+    {
+      "name": "ACL4SSR_Mini_MultiMode.ini",
+      "bytes": 1732
+    },
+    {
+      "name": "ACL4SSR_Mini_NoAuto.ini",
+      "bytes": 1312
+    },
+    {
+      "name": "ACL4SSR_Online.ini",
+      "bytes": 2866
+    },
+    {
+      "name": "ACL4SSR_Online_Full.ini",
+      "bytes": 9128
+    },
+    {
+      "name": "ACL4SSR_Online_Full_AdblockPlus.ini",
+      "bytes": 9799
+    },
+    {
+      "name": "ACL4SSR_Online_Full_MultiMode.ini",
+      "bytes": 9358
+    },
+    {
+      "name": "ACL4SSR_Online_Mini.ini",
+      "bytes": 2010
+    },
+    {
+      "name": "ACL4SSR_Online_NoAuto.ini",
+      "bytes": 2657
+    }
+  ],
+  "rules": [
+    {
+      "rel": "rules/ACL4SSR/Clash/LocalAreaNetwork.list",
+      "bytes": 1217
+    },
+    {
+      "rel": "rules/ACL4SSR/Clash/BanAD.list",
+      "bytes": 15593
+    },
+    {
+      "rel": "rules/ACL4SSR/Clash/BanProgramAD.list",
+      "bytes": 32638
+    },
+    {
+      "rel": "rules/ACL4SSR/Clash/GoogleCN.list",
+      "bytes": 1016
+    },
+    {
+      "rel": "rules/ACL4SSR/Clash/Ruleset/SteamCN.list",
+      "bytes": 527
+    },
+    {
+      "rel": "rules/ACL4SSR/Clash/Microsoft.list",
+      "bytes": 2331
+    },
+    {
+      "rel": "rules/ACL4SSR/Clash/Apple.list",
+      "bytes": 922
+    },
+    {
+      "rel": "rules/ACL4SSR/Clash/ProxyMedia.list",
+      "bytes": 9701
+    },
+    {
+      "rel": "rules/ACL4SSR/Clash/Telegram.list",
+      "bytes": 479
+    },
+    {
+      "rel": "rules/ACL4SSR/Clash/ProxyLite.list",
+      "bytes": 14620
+    },
+    {
+      "rel": "rules/ACL4SSR/Clash/ChinaDomain.list",
+      "bytes": 17486
+    },
+    {
+      "rel": "rules/ACL4SSR/Clash/ChinaCompanyIp.list",
+      "bytes": 7257
+    },
+    {
+      "rel": "rules/ACL4SSR/Clash/ProxyGFWlist.list",
+      "bytes": 202289
+    },
+    {
+      "rel": "rules/ACL4SSR/Clash/ChinaIp.list",
+      "bytes": 259593
+    }
+  ]
+}

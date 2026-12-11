@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f5f6f8" />
+    <meta name="description" content="订阅清洗台：自部署的订阅聚合、清洗与转换工具。合并订阅、去重改号、选择客户端与分流规则，生成一份干净的配置。" />
+    <title>订阅清洗台 · 在线订阅清洗与转换</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <script src="theme-init.js"></script>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo" aria-hidden="true"></span>
+        <div>
+          <h1>订阅清洗台</h1>
+          <p class="sub">聚合 · 清洗 · 转换，一个二进制搞定</p>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span id="health" class="pill pill-muted">检查后端…</span>
+        <button id="theme-toggle" class="icon-btn" type="button" title="切换主题" aria-label="切换主题">◐</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="col col-main">
+        <div class="card">
+          <div class="card-head">
+            <h2>订阅来源</h2>
+            <span class="hint">最多 64 个，换行或竖线分隔</span>
+          </div>
+          <textarea id="source" spellcheck="false" placeholder="粘贴订阅地址或节点链接&#10;https://example.com/api/v1/client/subscribe?token=...&#10;ss://...#节点名&#10;vmess://...#节点名"></textarea>
+          <div class="row wrap gap">
+            <button class="btn" id="pick-file" type="button">导入文件</button>
+            <input id="file" type="file" accept=".txt,.yaml,.yml,.json,.conf,text/*" hidden />
+            <button class="btn" id="demo" type="button">试用示例</button>
+            <button class="btn ghost" id="clear" type="button">清空</button>
+            <span class="hint" id="source-count">0 个来源</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>客户端与规则</h2>
+            <span class="hint">规则方案决定分流分组</span>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="target-search">客户端 / 输出格式</label>
+              <input id="target-search" class="search" type="search" placeholder="搜索客户端或格式" autocomplete="off" />
+              <div id="target-list" class="option-list" role="listbox" aria-label="客户端格式"></div>
+              <p class="field-help" id="target-help"></p>
+            </div>
+            <div class="field">
+              <label for="preset-search">规则方案</label>
+              <input id="preset-search" class="search" type="search" placeholder="搜索方案、应用或节点策略" autocomplete="off" />
+              <div id="preset-list" class="option-list" role="listbox" aria-label="规则方案"></div>
+              <p class="field-help" id="preset-help"></p>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>进阶设置</h2>
+            <button class="btn ghost small" id="toggle-advanced" type="button" aria-expanded="true">收起</button>
+          </div>
+          <div id="advanced">
+            <h3 class="group-title">节点处理</h3>
+            <div class="grid-2">
+              <div class="field">
+                <label for="include">包含节点</label>
+                <input id="include" placeholder="例如：香港|日本" />
+                <p class="field-help">匹配节点名称，支持正则表达式。多条用逗号或竖线分隔。</p>
+              </div>
+              <div class="field">
+                <label for="exclude">排除节点</label>
+                <input id="exclude" placeholder="例如：剩余|过期|官网" />
+                <p class="field-help">命中即剔除。清洗链路：去脏 → 去重 → 包含 → 排除 → 改名 → emoji → 排序。</p>
+              </div>
+              <div class="field">
+                <label for="rename">节点重命名</label>
+                <input id="rename" placeholder="原名称@新名称" />
+                <p class="field-help">多条用反引号分隔，原名称按正则解释，支持 $1 捕获。</p>
+              </div>
+              <div class="field">
+                <label for="filename">输出文件名</label>
+                <input id="filename" placeholder="默认：config" />
+                <p class="field-help">仅影响下载时的文件名。</p>
+              </div>
+            </div>
+
+            <h3 class="group-title">转换选项</h3>
+            <div id="options" class="chips"></div>
+
+            <h3 class="group-title">自定义后端与规则</h3>
+            <div class="grid-2">
+              <div class="field">
+                <label for="backend">后端地址</label>
+                <input id="backend" placeholder="留空使用本站" />
+                <p class="field-help">填其他 subclean / subconverter 地址即可切换后端。</p>
+              </div>
+              <div class="field">
+                <label for="custom-config">自定义规则配置地址</label>
+                <input id="custom-config" placeholder="https://…/my.ini" />
+                <p class="field-help">填写后覆盖所选方案；也可在下方上传 INI 获得长期地址。</p>
+              </div>
+            </div>
+            <div class="row wrap gap top-gap">
+              <button class="btn" id="upload-config" type="button">上传 INI</button>
+              <input id="config-file" type="file" accept=".ini,.conf,.txt" hidden />
+              <span class="hint" id="upload-result"></span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="col col-side">
+        <div class="card sticky">
+          <div class="card-head">
+            <h2>生成结果</h2>
+            <span class="hint" id="link-bytes"></span>
+          </div>
+
+          <div class="field">
+            <label for="link">订阅链接</label>
+            <textarea id="link" class="link-box" readonly spellcheck="false" placeholder="填写来源后自动生成"></textarea>
+          </div>
+
+          <div class="row wrap gap">
+            <button class="btn primary" id="preview" type="button">预览转换</button>
+            <button class="btn" id="copy-link" type="button">复制链接</button>
+            <button class="btn" id="shorten" type="button">生成短链</button>
+            <button class="btn" id="import" type="button">一键导入</button>
+          </div>
+          <div id="short-box" class="short-box" hidden>
+            <label for="short-url">订阅短链</label>
+            <div class="row gap">
+              <input id="short-url" readonly />
+              <button class="btn small" id="copy-short" type="button">复制</button>
+            </div>
+          </div>
+
+          <div id="status" class="status" role="status"></div>
+          <div id="stats" class="stats" hidden></div>
+
+          <pre id="preview-box" class="preview">转换完成后，配置会显示在这里。</pre>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>使用说明</h2></div>
+          <ol class="steps">
+            <li><b>添加订阅</b>：粘贴一个或多个订阅 URL，也可直接输入节点链接。不同来源使用换行或竖线分隔。</li>
+            <li><b>选择客户端与规则</b>：规则方案按分组直接选择，也可在「自定义规则配置地址」填写自己的 INI。</li>
+            <li><b>生成、预览与导入</b>：生成链接不会发起转换。点击「预览转换」后，后端才会拉取来源并输出配置；客户端使用订阅链接时会执行相同流程。</li>
+            <li><b>关于自部署后端</b>：后端地址留空时使用本站服务。短链与上传配置保存在服务的数据目录。</li>
+          </ol>
+          <p class="notice" id="notice"></p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>订阅清洗台 subclean</span>
+      <span class="dot">·</span>
+      <span>单二进制 · 无外部依赖</span>
+      <span class="dot">·</span>
+      <a href="/api/health" target="_blank" rel="noreferrer">健康检查</a>
+    </footer>
+
+    <script src="app.js"></script>
+  </body>
+</html>
