@@ -291,12 +291,79 @@ async function main() {
 
     console.log('\n=== 规则与分组 ===');
     {
-      const { text } = await convert({ target: 'clash', url: `${fakeURL}/plain`, config: 'config/ACL4SSR_Mini.ini', emoji: true });
+      // 关掉硬化与服务分流，单独验证基础方案
+      const { text } = await convert({
+        target: 'clash', url: `${fakeURL}/plain`, config: 'config/ACL4SSR_Mini.ini', emoji: true,
+        services: 'off', dns: false, fakeip: false, sniff: false, noipv6: false, ntp: false, fp: false,
+      });
       assert('Mini 五个分组', (text.match(/^  - name: /gm) || []).length === 5,
         `groups=${(text.match(/^  - name: /gm) || []).length}`);
       assert('全球直连组引用', text.includes("- 'DIRECT'") && text.includes("- '🚀 节点选择'"));
       assert('MATCH 兜底', /- 'MATCH,/.test(text));
       assert('规则含 GEOIP', text.includes('GEOIP,CN'));
+    }
+    {
+      const { text } = await convert({
+        target: 'clash', url: `${fakeURL}/plain`, config: 'config/ACL4SSR_Mini.ini', emoji: true,
+        'egress.claude': 'jp', 'egress.x': 'direct',
+      });
+      assert('DNS 防泄露', text.includes('respect-rules: true') && text.includes('proxy-server-nameserver'));
+      assert('流量嗅探', text.includes('sniffer:') && text.includes('parse-pure-ip: true'));
+      assert('禁用 IPv6', /\nipv6: false/.test(text));
+      assert('NTP 直连', text.includes('DST-PORT,123,DIRECT'));
+      assert('TLS 指纹', text.includes("client-fingerprint: 'chrome'"));
+
+      const groups = text.match(/^  - name: '([^']+)'/gm) || [];
+      assert('Claude 与服务组', groups.some((g) => g.includes('🤖 Claude')) && groups.some((g) => g.includes('💬 ChatGPT')));
+      const claudeBlock = text.split("- name: '🤖 Claude'")[1] || '';
+      assert('Claude 默认日本', claudeBlock.slice(0, 120).includes("'🇯🇵 日本'"));
+      assert('Claude 分流规则', text.includes('DOMAIN-SUFFIX,claude.ai,🤖 Claude'));
+      assert('直连出口不建组', !groups.some((g) => g.includes('🐦 X')));
+      assert('直连出口规则', text.includes('DOMAIN-SUFFIX,x.com,DIRECT'));
+
+      const svc = await (await fetch(`${BASE}/api/services`)).json();
+      assert('服务清单接口', svc.services.length >= 8 && svc.regions.length >= 20,
+        `services=${svc.services.length} regions=${svc.regions.length}`);
+      const cats = (svc.categories || []).map((c) => c.name).join(',');
+      assert('一级分类', cats === 'AI,社媒,即时通讯,电商', cats);
+      const subNames = (svc.categories || []).flatMap((c) => c.subs.map((s) => c.name + '/' + s.name));
+      assert('二级分类', subNames.includes('AI/对话助手') && subNames.includes('即时通讯/即时通讯') && subNames.includes('电商/跨境平台'),
+        subNames.join(' | '));
+      const imCat = (svc.categories || []).find((c) => c.name === '即时通讯');
+      const imIDs = imCat ? imCat.subs.flatMap((s) => s.services).sort().join(',') : '';
+      assert('即时通讯独立一级分类', imIDs === 'telegram,whatsapp', imIDs);
+      assert('默认启用全部服务',
+        (svc.default_enabled || []).length === svc.services.length,
+        `default_enabled=${(svc.default_enabled || []).length}/${svc.services.length}`);
+      const claude = svc.services.find((s) => s.id === 'claude');
+      assert('Claude 禁选依据', !!claude.region_source && claude.region_checked === '2026-12-12',
+        `${claude.region_source} @ ${claude.region_checked}`);
+      assert('Claude 台湾可用/香港禁选',
+        claude.supported.includes('tw') && !claude.supported.includes('hk') && !claude.supported.includes('mo'),
+        `supported=${claude.supported.length}`);
+      const gemini = svc.services.find((s) => s.id === 'gemini');
+      assert('Gemini 港澳台可用', gemini.supported.includes('hk') && gemini.supported.includes('mo') && gemini.supported.includes('tw'));
+      const ozon = svc.services.find((s) => s.id === 'ozon');
+      assert('Ozon 不禁选（无官方清单）', ozon.supported.length === svc.regions.length,
+        `supported=${ozon.supported.length}/${svc.regions.length}`);
+
+      const doc = await fetch(`${BASE}/api/doctor`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ config: text, expect: 'jp', offline: true }),
+      });
+      const rep = await doc.json();
+      assert('doctor 返回检查项', Array.isArray(rep.checks) && rep.checks.length >= 8,
+        `checks=${rep.checks ? rep.checks.length : 0}`);
+      assert('doctor 配置项通过', rep.checks.filter((c) => c.area === '配置' && c.status === 'fail').length === 0);
+      assert('doctor 离线跳过联网', rep.checks.some((c) => c.name === 'NTP 偏差' && c.status === 'skip'));
+    }
+    {
+      const off = await convert({
+        target: 'clash', url: `${fakeURL}/plain`, config: 'config/ACL4SSR_Mini.ini',
+        services: 'off', dns: '0', fakeip: '0', sniff: '0', noipv6: '0', ntp: '0', fp: '0',
+      });
+      assert('硬化可全部关闭', off.res.status === 200 && !off.text.includes('sniffer:') && !off.text.includes('respect-rules'));
     }
     {
       const r = await fetch(`${BASE}/rules/source?src=${encodeURIComponent('rules/ACL4SSR/Clash/Telegram.list')}`);

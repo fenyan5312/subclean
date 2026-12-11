@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"subclean/internal/model"
+	"subclean/internal/policy"
 	"subclean/internal/rules"
 )
 
@@ -111,6 +112,10 @@ func surgeRuleLine(r rules.Rule, group string) []string {
 	return []string{line}
 }
 
+func policyGroupHead(g policy.Group) string {
+	return groupHead(resolvedGroup{Group: rules.Group{Name: g.Name, Type: g.Type, URL: g.URL, Interval: g.Interval, Tolerance: g.Tolerance}, Members: g.Members})
+}
+
 func groupHead(g resolvedGroup) string {
 	switch g.Type {
 	case "url-test":
@@ -161,6 +166,12 @@ func renderSurgeLike(nodes []model.Node, plan *rules.Plan, opt Options, surfboar
 
 	groups := resolveGroups(plan.Groups, nodes)
 	b.WriteString("\n[Proxy Group]\n")
+	for _, g := range opt.Services.Groups {
+		if len(g.Members) == 0 {
+			continue
+		}
+		b.WriteString(g.Name + policyGroupHead(g) + "\n")
+	}
 	for _, g := range groups {
 		if len(g.Members) == 0 {
 			continue
@@ -168,11 +179,23 @@ func renderSurgeLike(nodes []model.Node, plan *rules.Plan, opt Options, surfboar
 		b.WriteString(g.Name + groupHead(g) + "\n")
 	}
 
-	if plan != nil && len(plan.Rules) > 0 {
+	if plan != nil || len(opt.Services.Rules) > 0 {
 		b.WriteString("\n[Rule]\n")
-		for _, r := range plan.Rules {
-			for _, line := range surgeRuleLine(r, r.Group) {
+		if opt.Hardening.NTPDirect {
+			for _, line := range ntpRules("DIRECT") {
 				b.WriteString(line + "\n")
+			}
+		}
+		for _, r := range opt.Services.Rules {
+			for _, line := range surgeRuleLine(rules.Rule{Type: r.Type, Payload: r.Payload}, r.Group) {
+				b.WriteString(line + "\n")
+			}
+		}
+		if plan != nil {
+			for _, r := range plan.Rules {
+				for _, line := range surgeRuleLine(r, r.Group) {
+					b.WriteString(line + "\n")
+				}
 			}
 		}
 	}

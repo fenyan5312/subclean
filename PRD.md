@@ -3,9 +3,9 @@
 | 项 | 内容 |
 |---|---|
 | 产品名 | 订阅清洗台（SubClean） |
-| 版本 | v1.0 |
+| 版本 | v1.1 |
 | 文档日期 | 2026-12-12 |
-| 状态 | 已冻结（与 TDD v1.0 配套） |
+| 状态 | 已冻结（与 TDD v1.1 配套） |
 | 参考产品 | 订阅工坊 `https://sub.stjhub.com/`（前端自研 + subconverter v0.9.1 后端） |
 | 技术形态 | Go 1.22+ 单二进制，前端内嵌，零外部运行时依赖 |
 
@@ -182,11 +182,47 @@
 
 | ID | 需求 |
 |---|---|
-| F-8.1 | `GET /api/health` → `{"ok":true,"engine":{"ok":true,"version":"subclean v1.0.0"}}` |
+| F-8.1 | `GET /api/health` → `{"ok":true,"engine":{"ok":true,"version":"Xiao9clean v1.1.0"}}` |
 | F-8.2 | 每次转换返回 `x-subclean-stats`：源数、节点数、各阶段丢弃数、耗时 |
 | F-8.3 | 结构化日志：`ts level event target sources kept dropped ms` |
 | F-8.4 | `x-subclean-rule-cache: stale` 表示规则走了降级缓存 |
 
+
+### 4.9 安全与一致性（P0，v1.1）
+
+| ID | 需求 | 验收 |
+|---|---|---|
+| F-9.1 | DNS 防泄露：DoH 端点必须为 IP 字面量；启用 `respect-rules`；单独的 `proxy-server-nameserver` | 断网也能看配置，四项齐全 |
+| F-9.2 | fake-ip 排除表覆盖 NTP、局域网、连通性探测域名 | 时间域名不在 fake-ip 范围内 |
+| F-9.3 | 禁用 IPv6（Clash `ipv6:false` / sing-box `ipv4_only`） | 输出中存在对应字段 |
+| F-9.4 | 流量嗅探 TLS/HTTP/QUIC + `parse-pure-ip` + `override-destination:false` | 输出中存在 sniffer / sniff 动作 |
+| F-9.5 | NTP 直连：UDP 123 → DIRECT，时间域名绕开 fake-ip | 规则中存在 `DST-PORT,123` |
+| F-9.6 | TLS 指纹：未显式指定的 TLS 节点补 `client-fingerprint: chrome` | 输出中可见 |
+| F-9.7 | 出口锁定：`profile.store-selected` | 手选出口重启不丢 |
+| F-9.8 | 7 个开关均可独立关闭，且默认前六开启 | 全关时输出不含任何硬化块 |
+
+### 4.10 服务出口矩阵（P0，v1.1）
+
+| ID | 需求 |
+|---|---|
+| F-10.1 | 内置 21 个服务，分四级：AI（Claude / ChatGPT / Gemini / Perplexity / Copilot）、社媒（TikTok / Instagram / X / Facebook / Reddit）、即时通讯（Telegram / WhatsApp）、电商（Amazon / eBay / AliExpress / Temu / Ozon / Shopee / TikTok Shop / Shopify / PayPal） |
+| F-10.2 | 每个服务建三层组：地区组（url-test，仅本地区）/ 服务选择组（select，默认出口排第一）/ 自动组（fallback，按优先级降级） |
+| F-10.3 | 地区约束：AI 服务只允许其支持地区；不支持的节点（如香港）不得进入该服务组 |
+| F-10.4 | 出口可覆盖：`egress.<服务>` = 地区码 / `auto` / `direct` / `off` |
+| F-10.5 | 规则优先于通用规则：服务域名规则排在基础 ruleset 之前 |
+| F-10.6 | 服务可用性：没有匹配地区节点时跳过该服务并给出 warning，不生成空组 |
+| F-10.7 | 默认启用全部服务（`default_enabled` = 全量）；`services` 缺省也是全部 |
+| F-10.8 | 控制台服务出口面板按一级分类分选项卡（AI / 社媒 / 即时通讯 / 电商），分类内部按二级小类分组；切换选项卡不丢勾选与出口选择 |
+
+### 4.11 环境自检（P0，v1.1）
+
+| ID | 需求 |
+|---|---|
+| F-11.1 | `subclean doctor` 子命令：`-config` / `-url` / `-expect` / `-offline` / `-json` |
+| F-11.2 | 配置侧检查：DNS、嗅探、IPv6、NTP 直连、兜底规则 |
+| F-11.3 | 本机侧检查：时区、NTP 偏差（SNTP）、系统 DNS、全局 IPv6、出口 IP 国家 |
+| F-11.4 | 一致性判定：出口国家与期望地区不符时告警 |
+| F-11.5 | `GET/POST /api/doctor` 供控制台调用 |
 ---
 
 ## 5. 非功能需求
@@ -238,8 +274,8 @@
 | 版本 | 范围 |
 |---|---|
 | **v1.0（本次交付）** | 4.1–4.8 全部 P0/P1；13 套方案；clash/singbox/surge/quanx/loon/mixed/v2ray 输出；短链；上传 INI；Web 控制台；单元 + E2E 测试 |
-| v1.1 | 订阅分发 token、按 UA 自动选 target、规则集本地化编辑页 |
-| v1.2 | 节点可用性探活（可选异步）、按地区自动分组覆盖 |
+| **v1.1（已完成）** | 4.9–4.11：安全与一致性 7 开关、服务出口矩阵（21 服务 / 4 分类 / 默认全开）、`subclean doctor`、GitHub CI + Release |
+| v1.2 | 订阅分发 token、服务地区清单在线更新、节点可用性探活（可选异步）、按地区自动分组覆盖、规则集本地化编辑页 |
 | v2.0 | 多租户 + 计量（对接中台事件）、配置模板市场 |
 
 ---

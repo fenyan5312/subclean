@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"subclean/internal/model"
+	"subclean/internal/policy"
 	"subclean/internal/rules"
 )
 
@@ -18,12 +19,12 @@ import (
 const sbProviderThreshold = 5000
 
 type sbTLS struct {
-	Enabled    bool         `json:"enabled"`
-	ServerName string       `json:"server_name,omitempty"`
-	Insecure   bool         `json:"insecure,omitempty"`
-	ALPN       []string     `json:"alpn,omitempty"`
-	UTLS       *sbUTLS      `json:"utls,omitempty"`
-	Reality    *sbReality   `json:"reality,omitempty"`
+	Enabled    bool       `json:"enabled"`
+	ServerName string     `json:"server_name,omitempty"`
+	Insecure   bool       `json:"insecure,omitempty"`
+	ALPN       []string   `json:"alpn,omitempty"`
+	UTLS       *sbUTLS    `json:"utls,omitempty"`
+	Reality    *sbReality `json:"reality,omitempty"`
 }
 
 type sbUTLS struct {
@@ -57,6 +58,9 @@ func sbTLSOf(n model.Node, opt Options) *sbTLS {
 	t := &sbTLS{Enabled: true, ServerName: n.SNI, Insecure: n.Insecure || opt.SkipCertCheck, ALPN: n.ALPN}
 	if n.Fingerprint != "" {
 		t.UTLS = &sbUTLS{Enabled: true, Fingerprint: n.Fingerprint}
+	} else if opt.Hardening.Fingerprint {
+		// 硬化开启时为普通 TLS 节点补指纹，降低被识别为脚本客户端的概率。
+		t.UTLS = &sbUTLS{Enabled: true, Fingerprint: "chrome"}
 	}
 	if n.Reality {
 		t.Reality = &sbReality{Enabled: true, PublicKey: n.PublicKey, ShortID: n.ShortID}
@@ -197,12 +201,12 @@ type sbRuleSet struct {
 }
 
 type sbConfig struct {
-	Log          map[string]any  `json:"log"`
-	DNS          map[string]any  `json:"dns"`
+	Log          map[string]any   `json:"log"`
+	DNS          map[string]any   `json:"dns"`
 	Inbounds     []map[string]any `json:"inbounds"`
-	Outbounds    []any           `json:"outbounds"`
-	Route        map[string]any  `json:"route"`
-	Experimental map[string]any  `json:"experimental"`
+	Outbounds    []any            `json:"outbounds"`
+	Route        map[string]any   `json:"route"`
+	Experimental map[string]any   `json:"experimental"`
 }
 
 func renderSingbox(nodes []model.Node, plan *rules.Plan, opt Options) ([]byte, error) {
@@ -269,8 +273,25 @@ func renderSingbox(nodes []model.Node, plan *rules.Plan, opt Options) ([]byte, e
 		}
 	}
 
+	// 服务出口矩阵：地区组 + 服务组，与 Clash 渲染保持一致。
+	serviceGroups := resolveServiceGroups(opt.Services, proxyTags)
+	allGroups := make([]resolvedGroup, 0, len(serviceGroups)+len(groups))
+	allGroups = append(allGroups, serviceGroups...)
+	allGroups = append(allGroups, groups...)
+
+	// 没有基础分组时，补一个通用选择组，避免未命中流量落到 direct。
+	fallbackTag := ""
+	if len(groups) == 0 && len(proxyTags) > 0 {
+		fallbackTag = "🚀 节点选择"
+		members := append(append([]string{}, proxyTags...), "direct")
+		allGroups = append([]resolvedGroup{{
+			Group:   rules.Group{Name: fallbackTag, Type: "select"},
+			Members: members,
+		}}, allGroups...)
+	}
+
 	// 组 outbound
-	for _, g := range groups {
+	for _, g := range allGroups {
 		tag := g.Name
 		switch g.Type {
 		case "url-test", "fallback":
@@ -308,12 +329,21 @@ func renderSingbox(nodes []model.Node, plan *rules.Plan, opt Options) ([]byte, e
 		"auto_detect_interface": true,
 		"final":                 "direct",
 	}
+	if fallbackTag != "" {
+		route["final"] = fallbackTag
+	}
 	var routeRules []any
 	var ruleSets []sbRuleSet
 
-	if plan != nil && len(plan.Rules) > 0 && opt.Groups {
+	// 服务规则优先于基础 ruleset；两者都走同一套合并逻辑。
+	svcRules := opt.Services.Rules
+	var planRules []rules.Rule
+	if plan != nil && opt.Groups {
+		planRules = plan.Rules
+	}
+	if len(svcRules) > 0 || len(planRules) > 0 {
 		groupNames := map[string]bool{}
-		for _, g := range plan.Groups {
+		for _, g := range allGroups {
 			groupNames[g.Name] = true
 		}
 		target := func(g string) string {
@@ -329,9 +359,15 @@ func renderSingbox(nodes []model.Node, plan *rules.Plan, opt Options) ([]byte, e
 			return "direct"
 		}
 
+		allRules := make([]rules.Rule, 0, len(svcRules)+len(planRules))
+		for _, r := range svcRules {
+			allRules = append(allRules, rules.Rule{Type: r.Type, Payload: r.Payload, Group: r.Group})
+		}
+		allRules = append(allRules, planRules...)
+
 		// 统计每个来源的规则数，超过阈值转成 remote rule_set
 		counts := map[string]int{}
-		for _, r := range plan.Rules {
+		for _, r := range allRules {
 			if r.Source != "" && strings.HasPrefix(r.Source, "http") {
 				counts[r.Source]++
 			}
@@ -375,7 +411,7 @@ func renderSingbox(nodes []model.Node, plan *rules.Plan, opt Options) ([]byte, e
 				last = nil
 			}
 		}
-		for _, r := range plan.Rules {
+		for _, r := range allRules {
 			out := target(r.Group)
 			if r.Type == "MATCH" {
 				flush()
@@ -391,7 +427,7 @@ func renderSingbox(nodes []model.Node, plan *rules.Plan, opt Options) ([]byte, e
 				flush()
 				if strings.EqualFold(r.Payload, "LAN") {
 					routeRules = append(routeRules, map[string]any{
-						"ip_cidr": []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10"},
+						"ip_cidr":  []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10"},
 						"outbound": out,
 					})
 					continue
@@ -440,18 +476,75 @@ func renderSingbox(nodes []model.Node, plan *rules.Plan, opt Options) ([]byte, e
 		sort.SliceStable(ruleSets, func(i, j int) bool { return ruleSets[i].Tag < ruleSets[j].Tag })
 		route["rule_set"] = ruleSets
 	}
+
+	// 硬化：嗅探 / DNS 劫持 / NTP 直连 排在最前，避免被分流规则吃掉。
+	var prefix []any
+	if opt.Hardening.Sniff {
+		prefix = append(prefix,
+			map[string]any{"action": "sniff"},
+			map[string]any{"protocol": "dns", "action": "hijack-dns"},
+		)
+	}
+	if opt.Hardening.NTPDirect {
+		prefix = append(prefix, map[string]any{"port": 123, "outbound": "direct"})
+	}
+	if len(prefix) > 0 {
+		routeRules = append(prefix, routeRules...)
+	}
 	route["rules"] = routeRules
 
+	// DNS：默认仅直连明文；开启防泄露后改用 DoH，并让代理解析走代理组。
+	dns := map[string]any{
+		"servers":           []any{map[string]any{"tag": "dns_direct", "address": "223.5.5.5", "detour": "direct"}},
+		"final":             "dns_direct",
+		"independent_cache": true,
+	}
+	if opt.Hardening.DNS {
+		detour := ""
+		// 优先用基础方案的选择组（例如「🚀 节点选择」），
+		// 服务组只服务特定域名，拿它做 DNS 出口会把解析绑在单一服务上。
+		for _, g := range groups {
+			if g.Type == "select" {
+				detour = g.Name
+				break
+			}
+		}
+		if detour == "" {
+			for _, g := range allGroups {
+				if g.Type == "select" {
+					detour = g.Name
+					break
+				}
+			}
+		}
+		if detour == "" {
+			detour = "direct"
+		}
+		dns["servers"] = []any{
+			map[string]any{"tag": "dns_proxy", "address": "https://1.1.1.1/dns-query", "detour": detour},
+			map[string]any{"tag": "dns_direct", "address": "https://223.5.5.5/dns-query", "detour": "direct"},
+		}
+		dns["final"] = "dns_proxy"
+	}
+	if opt.Hardening.NoIPv6 {
+		dns["strategy"] = "ipv4_only"
+	}
+
+	cacheFile := map[string]any{"enabled": true}
+	if opt.Hardening.AILock {
+		cacheFile["store_selected"] = true
+	}
+
 	cfg := sbConfig{
-		Log:  map[string]any{"level": "info", "timestamp": true},
-		DNS:  map[string]any{"servers": []any{map[string]any{"tag": "dns_direct", "address": "223.5.5.5", "detour": "direct"}}, "final": "dns_direct", "independent_cache": true},
+		Log: map[string]any{"level": "info", "timestamp": true},
+		DNS: dns,
 		Inbounds: []map[string]any{
 			{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080},
 		},
 		Outbounds: outbounds,
 		Route:     route,
 		Experimental: map[string]any{
-			"cache_file": map[string]any{"enabled": true},
+			"cache_file": cacheFile,
 		},
 	}
 
@@ -465,6 +558,47 @@ func renderSingbox(nodes []model.Node, plan *rules.Plan, opt Options) ([]byte, e
 		return nil, fmt.Errorf("sing-box 自检失败: %w", err)
 	}
 	return body, nil
+}
+
+// resolveServiceGroups 把 policy 生成的服务组映射成 resolvedGroup，
+// 并剔除已被协议裁剪的节点成员（保留仍然存在的组引用）。
+func resolveServiceGroups(res policy.Result, proxyTags []string) []resolvedGroup {
+	if len(res.Groups) == 0 {
+		return nil
+	}
+	valid := make(map[string]bool, len(proxyTags))
+	for _, t := range proxyTags {
+		valid[t] = true
+	}
+	tags := make(map[string]bool, len(res.Groups))
+	for _, g := range res.Groups {
+		tags[g.Name] = true
+	}
+	out := make([]resolvedGroup, 0, len(res.Groups))
+	for _, g := range res.Groups {
+		members := make([]string, 0, len(g.Members))
+		seen := map[string]bool{}
+		for _, m := range g.Members {
+			if seen[m] {
+				continue
+			}
+			seen[m] = true
+			switch {
+			case valid[m], tags[m]:
+				members = append(members, m)
+			case isDirective(m):
+				members = append(members, "direct")
+			}
+		}
+		if len(members) == 0 {
+			continue
+		}
+		out = append(out, resolvedGroup{
+			Group:   rules.Group{Name: g.Name, Type: g.Type, URL: g.URL, Interval: g.Interval, Tolerance: g.Tolerance},
+			Members: members,
+		})
+	}
+	return out
 }
 
 func shortHash(s string) string {

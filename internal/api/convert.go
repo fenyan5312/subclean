@@ -13,6 +13,7 @@ import (
 	"subclean/internal/fetch"
 	"subclean/internal/model"
 	"subclean/internal/parse"
+	"subclean/internal/policy"
 	"subclean/internal/rules"
 )
 
@@ -24,7 +25,7 @@ type APIError struct {
 
 func (e *APIError) Error() string { return e.Message }
 
-func badRequest(msg string) *APIError  { return &APIError{Status: 400, Message: msg} }
+func badRequest(msg string) *APIError { return &APIError{Status: 400, Message: msg} }
 func noNodes(msg string) *APIError    { return &APIError{Status: 422, Message: msg} }
 func upstream(msg string) *APIError   { return &APIError{Status: 502, Message: msg} }
 func internal(msg string) *APIError   { return &APIError{Status: 500, Message: msg} }
@@ -50,6 +51,19 @@ type Params struct {
 	List       bool
 	Insert     bool
 	NewName    bool
+
+	// 安全与一致性
+	DNS         bool
+	FakeIP      bool
+	NoIPv6      bool
+	Sniff       bool
+	NTP         bool
+	Fingerprint bool
+	AILock      bool
+
+	// 服务出口
+	Services string
+	Egress   map[string]string
 }
 
 func boolParam(v string) bool {
@@ -82,7 +96,37 @@ func ParseParams(q url.Values) Params {
 		List:       boolParam(q.Get("list")),
 		Insert:     boolParam(q.Get("insert")),
 		NewName:    boolParam(q.Get("new_name")),
+
+		DNS:         boolDefault(q, "dns", true),
+		FakeIP:      boolDefault(q, "fakeip", true),
+		NoIPv6:      boolDefault(q, "noipv6", true),
+		Sniff:       boolDefault(q, "sniff", true),
+		NTP:         boolDefault(q, "ntp", true),
+		Fingerprint: boolDefault(q, "fp", true),
+		AILock:      boolDefault(q, "ailock", false),
+
+		Services: q.Get("services"),
+		Egress:   parseEgress(q),
 	}
+}
+
+// boolDefault 在参数缺省时返回默认值（用于「默认开启」的硬化项）。
+func boolDefault(q url.Values, key string, def bool) bool {
+	if _, ok := q[key]; !ok {
+		return def
+	}
+	return boolParam(q.Get(key))
+}
+
+// parseEgress 读取 egress.<service>=<region|auto|direct|off>。
+func parseEgress(q url.Values) map[string]string {
+	out := map[string]string{}
+	for _, svc := range policy.Services {
+		if v := strings.TrimSpace(q.Get("egress." + svc.ID)); v != "" {
+			out[svc.ID] = strings.ToLower(v)
+		}
+	}
+	return out
 }
 
 // SplitSources 拆分来源（换行 / 竖线 / 空白）。
@@ -112,14 +156,14 @@ func validSource(s string) bool {
 
 // Stats 是本次转换的完整统计。
 type Stats struct {
-	Sources        int            `json:"sources"`
-	SourcesFailed  int            `json:"sources_failed"`
-	Parsed         int            `json:"parsed"`
-	Clean          clean.Stats    `json:"clean"`
-	Final          int            `json:"final"`
-	Milliseconds   int64          `json:"ms"`
-	RuleCacheStale bool           `json:"rule_cache_stale"`
-	Warnings       []string       `json:"warnings,omitempty"`
+	Sources        int         `json:"sources"`
+	SourcesFailed  int         `json:"sources_failed"`
+	Parsed         int         `json:"parsed"`
+	Clean          clean.Stats `json:"clean"`
+	Final          int         `json:"final"`
+	Milliseconds   int64       `json:"ms"`
+	RuleCacheStale bool        `json:"rule_cache_stale"`
+	Warnings       []string    `json:"warnings,omitempty"`
 }
 
 // Convert 执行完整转换流程。
@@ -249,6 +293,20 @@ func (s *Server) Convert(ctx context.Context, p Params, baseURL string) (emit.Re
 		ManagedURL:    managedURL(p, baseURL),
 		RulesBaseURL:  baseURL,
 		Groups:        isConfigTarget(p.Target),
+		Hardening: emit.Hardening{
+			DNS:         p.DNS,
+			FakeIP:      p.FakeIP,
+			NoIPv6:      p.NoIPv6,
+			Sniff:       p.Sniff,
+			NTPDirect:   p.NTP,
+			Fingerprint: p.Fingerprint,
+			AILock:      p.AILock,
+		},
+		ServiceConfig: policy.Config{
+			Enabled: splitList(p.Services),
+			Egress:  p.Egress,
+			Lock:    p.AILock,
+		},
 	}
 	res, err := emit.Render(p.Target, nodes, plan, opt)
 	if err != nil {
@@ -417,4 +475,21 @@ func bodyToValues(body []byte) (url.Values, error) {
 		}
 	}
 	return q, nil
+}
+
+// splitList 把逗号/分号/空白分隔的列表拆开。
+func splitList(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	fields := strings.FieldsFunc(s, func(r rune) bool {
+		return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n'
+	})
+	out := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
 }

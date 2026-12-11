@@ -49,6 +49,16 @@ func clashProxyLine(n model.Node, opt Options) string {
 			add(k, "true")
 		}
 	}
+	// TLS 指纹：未显式指定时，硬化开启则补 chrome，降低被识别为脚本客户端的概率
+	addFingerprint := func() {
+		fp := n.Fingerprint
+		if fp == "" && opt.Hardening.Fingerprint {
+			fp = "chrome"
+		}
+		if fp != "" {
+			add("client-fingerprint", yq(fp))
+		}
+	}
 
 	switch n.Type {
 	case model.TypeSS:
@@ -78,7 +88,7 @@ func clashProxyLine(n model.Node, opt Options) string {
 		addIf("network", yq(n.Network))
 		addTransport(n, &fields)
 		addALPN(n, &fields)
-		addIf("client-fingerprint", yq(n.Fingerprint))
+		addFingerprint()
 	case model.TypeVLESS:
 		add("uuid", yq(n.UUID))
 		addBool("tls", n.TLS)
@@ -88,7 +98,7 @@ func clashProxyLine(n model.Node, opt Options) string {
 		addIf("network", yq(n.Network))
 		addTransport(n, &fields)
 		addALPN(n, &fields)
-		addIf("client-fingerprint", yq(n.Fingerprint))
+		addFingerprint()
 		if n.Reality {
 			add("reality-opts", fmt.Sprintf("{public-key: %s, short-id: %s}", yq(n.PublicKey), yq(n.ShortID)))
 		}
@@ -99,7 +109,7 @@ func clashProxyLine(n model.Node, opt Options) string {
 		addIf("network", yq(n.Network))
 		addTransport(n, &fields)
 		addALPN(n, &fields)
-		addIf("client-fingerprint", yq(n.Fingerprint))
+		addFingerprint()
 	case model.TypeHysteria2:
 		add("password", yq(n.Password))
 		addIf("sni", yq(n.SNI))
@@ -410,57 +420,78 @@ func providerName(source string) string {
 	return "rs-" + b.String() + "-" + suffix
 }
 
+const defaultTestURL = "http://www.gstatic.com/generate_204"
+
+func writeClashGroup(b *strings.Builder, name, typ, url string, interval, tolerance int, members []string) {
+	b.WriteString("  - name: " + yq(name) + "\n")
+	b.WriteString("    type: " + typ + "\n")
+	if typ == "url-test" || typ == "fallback" || typ == "load-balance" {
+		b.WriteString("    url: " + yq(orDefault(url, defaultTestURL)) + "\n")
+		fmt.Fprintf(b, "    interval: %d\n", maxInt(interval, 60))
+		if tolerance > 0 {
+			fmt.Fprintf(b, "    tolerance: %d\n", tolerance)
+		}
+	}
+	b.WriteString("    proxies:\n")
+	for _, m := range members {
+		b.WriteString("      - " + yq(m) + "\n")
+	}
+}
+
 // renderClash 生成 Mihomo / Clash 配置。
 func renderClash(nodes []model.Node, plan *rules.Plan, opt Options) ([]byte, error) {
 	if len(nodes) == 0 {
 		return nil, ErrNoNode
 	}
 	var b strings.Builder
-	b.Grow(len(nodes)*180 + 4096)
+	b.Grow(len(nodes)*180 + 8192)
 
 	b.WriteString("# 订阅清洗台 subclean — 自动生成\n")
 	fmt.Fprintf(&b, "# 节点数: %d\n", len(nodes))
 	b.WriteString("mixed-port: 7890\nallow-lan: true\nmode: rule\nlog-level: info\nexternal-controller: 127.0.0.1:9090\n")
+	writeClashHardening(&b, opt.Hardening)
 
 	b.WriteString("proxies:\n")
 	for _, n := range nodes {
 		b.WriteString(clashProxyLine(n, opt))
 	}
 
-	if plan == nil || len(plan.Groups) == 0 || !opt.Groups {
-		b.WriteString("proxy-groups:\n")
-		b.WriteString("  - name: " + yq("🚀 节点选择") + "\n    type: select\n    proxies:\n")
-		for _, n := range nodes {
-			b.WriteString("      - " + yq(n.Name) + "\n")
-		}
-		b.WriteString("      - DIRECT\n")
-		b.WriteString("rules:\n  - " + yq("MATCH,🚀 节点选择") + "\n")
-		return []byte(b.String()), nil
+	var baseGroups []resolvedGroup
+	if plan != nil && len(plan.Groups) > 0 && opt.Groups {
+		baseGroups = resolveGroups(plan.Groups, nodes)
 	}
 
-	groups := resolveGroups(plan.Groups, nodes)
+	groupNames := map[string]bool{"DIRECT": true, "REJECT": true}
+	for _, g := range baseGroups {
+		groupNames[g.Name] = true
+	}
+	for _, g := range opt.Services.Groups {
+		groupNames[g.Name] = true
+	}
+
 	b.WriteString("proxy-groups:\n")
-	for _, g := range groups {
-		b.WriteString("  - name: " + yq(g.Name) + "\n")
-		b.WriteString("    type: " + g.Type + "\n")
-		if g.Type == "url-test" || g.Type == "fallback" || g.Type == "load-balance" {
-			b.WriteString("    url: " + yq(orDefault(g.URL, "http://www.gstatic.com/generate_204")) + "\n")
-			fmt.Fprintf(&b, "    interval: %d\n", maxInt(g.Interval, 60))
-			if g.Tolerance > 0 {
-				fmt.Fprintf(&b, "    tolerance: %d\n", g.Tolerance)
-			}
+	for _, g := range opt.Services.Groups {
+		writeClashGroup(&b, g.Name, g.Type, g.URL, g.Interval, g.Tolerance, g.Members)
+	}
+	for _, g := range baseGroups {
+		writeClashGroup(&b, g.Name, g.Type, g.URL, g.Interval, g.Tolerance, g.Members)
+	}
+	if len(baseGroups) == 0 {
+		names := make([]string, 0, len(nodes)+1)
+		for _, n := range nodes {
+			names = append(names, n.Name)
 		}
-		b.WriteString("    proxies:\n")
-		for _, m := range g.Members {
-			b.WriteString("      - " + yq(m) + "\n")
-		}
+		names = append(names, "DIRECT")
+		writeClashGroup(&b, "🚀 节点选择", "select", "", 0, 0, names)
 	}
 
 	// 大规则集 → rule-providers
 	counts := map[string]int{}
-	for _, r := range plan.Rules {
-		if r.Source != "" {
-			counts[r.Source]++
+	if plan != nil {
+		for _, r := range plan.Rules {
+			if r.Source != "" {
+				counts[r.Source]++
+			}
 		}
 	}
 	providers := map[string]string{}
@@ -485,6 +516,22 @@ func renderClash(nodes []model.Node, plan *rules.Plan, opt Options) ([]byte, err
 	}
 
 	b.WriteString("rules:\n")
+	if opt.Hardening.NTPDirect {
+		for _, line := range ntpRules("DIRECT") {
+			b.WriteString("  - " + yq(line) + "\n")
+		}
+	}
+	// 服务规则优先于通用规则
+	for _, r := range opt.Services.Rules {
+		if !groupNames[r.Group] {
+			continue
+		}
+		b.WriteString("  - " + yq(r.Type+","+r.Payload+","+r.Group) + "\n")
+	}
+	if plan == nil {
+		b.WriteString("  - " + yq("MATCH,🚀 节点选择") + "\n")
+		return []byte(b.String()), nil
+	}
 	emittedProvider := map[string]bool{}
 	for _, r := range plan.Rules {
 		if name, ok := providers[r.Source]; ok {

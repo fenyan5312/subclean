@@ -125,38 +125,56 @@ func renderLoon(nodes []model.Node, plan *rules.Plan, opt Options) ([]byte, erro
 
 	groups := resolveGroups(plan.Groups, nodes)
 	b.WriteString("\n[Proxy Group]\n")
-	for _, g := range groups {
-		members := make([]string, 0, len(g.Members))
-		for _, m := range g.Members {
+	writeLoonGroup := func(name, typ string, members []string, url string, interval int) {
+		mapped := make([]string, 0, len(members))
+		for _, m := range members {
 			switch {
 			case m == "DIRECT":
-				members = append(members, "DIRECT")
+				mapped = append(mapped, "DIRECT")
 			case m == "REJECT":
-				members = append(members, "REJECT")
+				mapped = append(mapped, "REJECT")
 			default:
-				members = append(members, m)
+				mapped = append(mapped, m)
 			}
 		}
-		if len(members) == 0 {
-			members = append(members, "DIRECT")
+		if len(mapped) == 0 {
+			mapped = append(mapped, "DIRECT")
 		}
-		switch g.Type {
+		switch typ {
 		case "url-test":
-			fmt.Fprintf(&b, "%s = url-test,%s,url=%s,interval=%d\n", g.Name, strings.Join(members, ","),
-				orDefault(g.URL, "http://www.gstatic.com/generate_204"), maxInt(g.Interval, 60))
+			fmt.Fprintf(&b, "%s = url-test,%s,url=%s,interval=%d\n", name, strings.Join(mapped, ","),
+				orDefault(url, defaultTestURL), maxInt(interval, 60))
 		case "fallback":
-			fmt.Fprintf(&b, "%s = fallback,%s,url=%s,interval=%d\n", g.Name, strings.Join(members, ","),
-				orDefault(g.URL, "http://www.gstatic.com/generate_204"), maxInt(g.Interval, 60))
+			fmt.Fprintf(&b, "%s = fallback,%s,url=%s,interval=%d\n", name, strings.Join(mapped, ","),
+				orDefault(url, defaultTestURL), maxInt(interval, 60))
 		default:
-			fmt.Fprintf(&b, "%s = select,%s\n", g.Name, strings.Join(members, ","))
+			fmt.Fprintf(&b, "%s = select,%s\n", name, strings.Join(mapped, ","))
 		}
 	}
+	for _, g := range opt.Services.Groups {
+		writeLoonGroup(g.Name, g.Type, g.Members, g.URL, g.Interval)
+	}
+	for _, g := range groups {
+		writeLoonGroup(g.Name, g.Type, g.Members, g.URL, g.Interval)
+	}
 
-	if plan != nil && len(plan.Rules) > 0 {
+	if plan != nil || len(opt.Services.Rules) > 0 {
 		b.WriteString("\n[Rule]\n")
-		for _, r := range plan.Rules {
-			for _, line := range surgeRuleLine(r, r.Group) {
+		if opt.Hardening.NTPDirect {
+			for _, line := range ntpRules("DIRECT") {
 				b.WriteString(line + "\n")
+			}
+		}
+		for _, r := range opt.Services.Rules {
+			for _, line := range surgeRuleLine(rules.Rule{Type: r.Type, Payload: r.Payload}, r.Group) {
+				b.WriteString(line + "\n")
+			}
+		}
+		if plan != nil {
+			for _, r := range plan.Rules {
+				for _, line := range surgeRuleLine(r, r.Group) {
+					b.WriteString(line + "\n")
+				}
 			}
 		}
 	}

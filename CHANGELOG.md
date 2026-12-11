@@ -1,0 +1,45 @@
+# 更新日志
+
+## v1.1.0 — 2026-12-12
+
+### 新增：安全与一致性（7 个独立开关，默认前六开启）
+
+| 开关 | 参数 | 作用 |
+|---|---|---|
+| DNS 防泄露 | `dns` | DoH 端点全用 IP 字面量 + `respect-rules` + 独立 `proxy-server-nameserver` |
+| fake-ip 防污染 | `fakeip` | fake-ip + NTP / 局域网 / 连通性探测排除表 |
+| 禁用 IPv6 | `noipv6` | Clash `ipv6:false`；sing-box `dns.strategy=ipv4_only` |
+| 流量嗅探 | `sniff` | Clash sniffer / sing-box `sniff` + `hijack-dns` |
+| NTP 直连 | `ntp` | `DST-PORT,123 → DIRECT` + 时间域名绕开 fake-ip |
+| TLS 指纹 | `fp` | 普通 TLS 节点补 `client-fingerprint: chrome` / uTLS |
+| 出口锁定 | `ailock` | `profile.store-selected` / `cache_file.store_selected` |
+
+### 新增：服务出口矩阵
+
+- 21 个服务（AI / 社媒 / 即时通讯 / 电商），按「地区组（url-test）→ 服务组（select）→ 自动组（fallback）」三层生成。
+- **默认启用全部服务**（`default_enabled` = 全量）；控制台首次加载即全选，`services` 参数缺省也是全部。
+- 控制台服务出口面板按一级分类分选项卡（AI / 社媒 / 即时通讯 / 电商），分类内部仍按二级小类分组；切换选项卡不丢勾选与出口选择。
+- 即时通讯独立为一级分类，Telegram / WhatsApp 归入其下。
+- 只对拿到官方地区清单的服务做禁选：Claude / ChatGPT 排除 HK/MO/CN/RU/BY，Gemini 排除 CN/RU/BY；依据与核对日期见 `docs/region-policy.md`。
+- 出口可覆盖：`egress.<服务>` = 地区码 / `auto` / `direct` / `off`；禁选地区会被后端兜底回退并告警。
+- Clash、sing-box、Surge、Surfboard、QuantumultX、Loon 均已接入。
+
+### 新增：环境自检
+
+- CLI：`subclean doctor -config <文件> | -url <订阅> -expect <地区> -offline -json`。
+- HTTP：`GET/POST /api/doctor`，控制台「安全与一致性 → 环境自检」直接调用。
+- 配置侧检查 DNS / 嗅探 / IPv6 / NTP / 兜底规则；本机侧检查时区、SNTP 偏差、系统 DNS、全局 IPv6、出口 IP 与地区一致性；STUN 判断 WebRTC 是否绕过代理。
+
+### 新增：可达性探测
+
+- `POST /api/reach`：从本机或指定 HTTP(S)/SOCKS5 代理并发探测各平台入口，输出状态码与耗时。
+
+### 其它
+
+- `internal/region` 统一节点名 → 地区识别，`internal/clean` 改为复用它。
+- sing-box 输出补齐服务分组与硬化块；无基础分组时补「🚀 节点选择」，避免未命中流量落到 `direct`。
+- 版本号统一为 `Xiao9clean v1.1.0`。
+
+## v1.0.0 — 2026-12-11
+
+首个版本：订阅聚合 / 清洗 / 转换，13 套 ACL4SSR 方案，9 种协议，6 类客户端输出，短链与自定义配置上传，内嵌控制台。

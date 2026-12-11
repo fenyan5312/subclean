@@ -18,6 +18,17 @@
     { key: 'list', label: '输出纯文本节点', def: false }
   ];
 
+  // 安全与一致性开关（前六项默认开）
+  var HARDENING = [
+    { key: 'dns', label: 'DNS 防泄露', def: true },
+    { key: 'fakeip', label: 'fake-ip 防污染', def: true },
+    { key: 'noipv6', label: '禁用 IPv6', def: true },
+    { key: 'sniff', label: '流量嗅探', def: true },
+    { key: 'ntp', label: 'NTP 直连', def: true },
+    { key: 'fp', label: 'TLS 指纹 chrome', def: true },
+    { key: 'ailock', label: '出口锁定', def: false }
+  ];
+
   var state = {
     source: '',
     target: 'clash-verge',
@@ -29,11 +40,20 @@
     rename: '',
     filename: '',
     options: {},
+    hardening: {},
+    services: {},
+    serviceTab: '',
+    serviceDefs: [],
+    regions: [],
+    categories: [],
+    reach: {},
+    lastConfig: '',
     targets: [],
     presets: []
   };
 
   OPTIONS.forEach(function (o) { state.options[o.key] = o.def; });
+  HARDENING.forEach(function (h) { state.hardening[h.key] = h.def; });
 
   var $ = function (id) { return document.getElementById(id); };
   var el = {};
@@ -47,7 +67,10 @@
       'link', 'link-bytes', 'preview', 'copy-link', 'shorten', 'import',
       'short-box', 'short-url', 'copy-short', 'status', 'stats', 'preview-box',
       'pick-file', 'file', 'demo', 'clear', 'source-count',
-      'health', 'theme-toggle', 'toggle-advanced', 'advanced', 'notice'
+      'health', 'theme-toggle', 'toggle-advanced', 'advanced', 'notice',
+      'hardening', 'service-table', 'service-tabs', 'toggle-security', 'security',
+      'run-doctor', 'doctor-box', 'doctor-hint',
+      'reach-proxy', 'reach-targets', 'run-reach', 'reach-all', 'reach-none', 'reach-hint', 'reach-results'
     ].forEach(function (id) { el[camel(id)] = $(id); });
   }
 
@@ -92,6 +115,23 @@
     fetch('/api/presets').then(function (r) { return r.json(); }).then(function (d) {
       state.presets = (d && d.presets) || [];
       renderPresets();
+    }).catch(function () { /* 忽略 */ });
+
+    fetch('/api/services').then(function (r) { return r.json(); }).then(function (d) {
+      state.serviceDefs = (d && d.services) || [];
+      state.regions = (d && d.regions) || [];
+      state.categories = (d && d.categories) || [];
+      var defaults = (d && d.default_enabled) || [];
+      state.serviceDefs.forEach(function (s) {
+        if (!state.services[s.id]) {
+          state.services[s.id] = { on: defaults.indexOf(s.id) >= 0, egress: '' };
+        }
+      });
+      renderHardening();
+      renderServices();
+      initReachTargets();
+      renderReachTargets();
+      refreshLink();
     }).catch(function () { /* 忽略 */ });
 
     fetch('/api/health').then(function (r) { return r.json(); }).then(function (d) {
@@ -175,6 +215,238 @@
     }).join('');
   }
 
+  function renderHardening() {
+    if (!el.hardening) return;
+    el.hardening.innerHTML = HARDENING.map(function (h) {
+      var checked = state.hardening[h.key] ? ' checked' : '';
+      return '<label class="chip"><input type="checkbox" data-hard="' + h.key + '"' + checked + ' />' +
+        '<span class="dot"></span>' + esc(h.label) + '</label>';
+    }).join('');
+  }
+
+  // Windows 没有国旗 emoji 字体，统一用「名称 + 代码」保证所有平台都能看清
+  function regionLabel(code) {
+    var r = state.regions.filter(function (x) { return x.code === code; })[0];
+    return r ? r.name + ' ' + r.code.toUpperCase() : code.toUpperCase();
+  }
+
+  function serviceById(id) {
+    return state.serviceDefs.filter(function (s) { return s.id === id; })[0];
+  }
+
+  function egressLabel(val) {
+    if (!val) return '自动（按地区优先级）';
+    if (val === 'direct') return '直连';
+    return regionLabel(val);
+  }
+
+  // 自绘下拉：原生 select 无法稳定控制禁用项颜色，这里保证禁选地区以红字留在列表内。
+  function serviceMenu(s, st) {
+    var supported = s.supported || [];
+    var val = st.egress || '';
+    var html = '<div class="select-menu" data-svc-menu="' + s.id + '" role="listbox" hidden>';
+    html += '<button type="button" class="opt' + (val === '' ? ' active' : '') + '" data-pick="' + s.id + '" data-value="">自动（按地区优先级）</button>';
+    state.regions.forEach(function (r) {
+      // 不支持的地区仍然展示，但标成红色禁选（平台官方规则决定）
+      var banned = supported.length > 0 && supported.indexOf(r.code) === -1;
+      html += '<button type="button" class="opt' + (banned ? ' banned' : '') + (val === r.code ? ' active' : '') + '"' +
+        ' data-pick="' + s.id + '" data-value="' + r.code + '"' +
+        (banned ? ' disabled aria-disabled="true"' : '') + '>' +
+        (banned ? '⛔ ' : '') + esc(r.name) + ' <span class="r-code">' + r.code.toUpperCase() + '</span>' + (banned ? '（禁选）' : '') + '</button>';
+    });
+    html += '<button type="button" class="opt' + (val === 'direct' ? ' active' : '') + '" data-pick="' + s.id + '" data-value="direct">直连</button>';
+    html += '</div>';
+    return html;
+  }
+
+  function serviceRow(id) {
+    var s = serviceById(id);
+    if (!s) return '';
+    var st = state.services[s.id] || { on: false, egress: '' };
+    var supported = s.supported || [];
+    // 历史状态里如果存了该服务的禁选地区，直接回退到自动
+    if (st.egress && st.egress !== 'direct' && supported.length > 0 && supported.indexOf(st.egress) === -1) {
+      st.egress = '';
+      state.services[s.id] = st;
+    }
+    return '<div class="service-row' + (st.on ? '' : ' off') + '">' +
+      '<input type="checkbox" data-svc-on="' + s.id + '"' + (st.on ? ' checked' : '') + ' />' +
+      '<span class="svc-name">' + esc(s.emoji) + ' ' + esc(s.name) + '</span>' +
+      '<div class="select-wrap">' +
+      '<button type="button" class="select-btn" data-svc-pick="' + s.id + '" aria-haspopup="listbox" aria-expanded="false">' +
+      '<span data-svc-label="' + s.id + '">' + esc(egressLabel(st.egress || '')) + '</span><span class="caret">▾</span></button>' +
+      serviceMenu(s, st) +
+      '</div>' +
+      '</div>';
+  }
+
+  function closeMenus() {
+    if (!el.serviceTable) return;
+    el.serviceTable.querySelectorAll('[data-svc-menu]').forEach(function (m) { m.hidden = true; });
+    el.serviceTable.querySelectorAll('[data-svc-pick]').forEach(function (b) { b.setAttribute('aria-expanded', 'false'); });
+  }
+
+  function activeCategory() {
+    if (!state.categories.length) return null;
+    var hit = state.categories.filter(function (c) { return c.name === state.serviceTab; })[0];
+    return hit || state.categories[0];
+  }
+
+  function renderServiceTabs(active) {
+    if (!el.serviceTabs) return;
+    if (!state.categories.length) {
+      el.serviceTabs.innerHTML = '';
+      el.serviceTabs.hidden = true;
+      return;
+    }
+    el.serviceTabs.hidden = false;
+    el.serviceTabs.innerHTML = state.categories.map(function (cat) {
+      var on = !!active && cat.name === active.name;
+      return '<button type="button" class="svc-tab' + (on ? ' active' : '') + '" role="tab"' +
+        ' aria-selected="' + (on ? 'true' : 'false') + '" data-svc-tab="' + esc(cat.name) + '">' +
+        esc(cat.name) + '</button>';
+    }).join('');
+  }
+
+  // 只渲染当前一级分类；切换选项卡不碰 state.services，勾选/出口选择全部保留。
+  function renderServices() {
+    if (!el.serviceTable) return;
+    if (!state.serviceDefs.length) {
+      el.serviceTable.innerHTML = '<div class="hint">服务清单加载中…</div>';
+      return;
+    }
+    // 没有分类信息时退回平铺
+    if (!state.categories || !state.categories.length) {
+      renderServiceTabs(null);
+      el.serviceTable.innerHTML = state.serviceDefs.map(function (s) { return serviceRow(s.id); }).join('');
+      return;
+    }
+    var cat = activeCategory();
+    state.serviceTab = cat.name;
+    renderServiceTabs(cat);
+    var html = '<div class="svc-cat">' + esc(cat.name) + '</div>';
+    cat.subs.forEach(function (sub) {
+      // 二级小类与一级同名时（即时通讯）不重复渲染标题
+      if (sub.name !== cat.name) {
+        html += '<div class="svc-sub">' + esc(sub.name) + '</div>';
+      }
+      sub.services.forEach(function (id) {
+        html += serviceRow(id);
+      });
+    });
+    el.serviceTable.innerHTML = html;
+  }
+
+  // ---------- 可达性测试 ----------
+
+  function initReachTargets() {
+    state.serviceDefs.forEach(function (s) {
+      if (!s.probe) return;
+      if (typeof state.reach[s.id] !== 'boolean') {
+        state.reach[s.id] = !!(state.services[s.id] && state.services[s.id].on);
+      }
+    });
+  }
+
+  function renderReachTargets() {
+    if (!el.reachTargets) return;
+    var list = state.serviceDefs.filter(function (s) { return !!s.probe; });
+    if (!list.length) {
+      el.reachTargets.innerHTML = '<span class="hint">探测目标加载中…</span>';
+      return;
+    }
+    el.reachTargets.innerHTML = list.map(function (s) {
+      var on = !!state.reach[s.id];
+      return '<label class="chip"><input type="checkbox" data-reach="' + s.id + '"' + (on ? ' checked' : '') + ' />' +
+        '<span class="dot"></span>' + esc(s.name) + '</label>';
+    }).join('');
+  }
+
+  function reachPill(r) {
+    if (!r.ok) return { cls: 'bad', text: r.error || '失败' };
+    if (r.status < 400) return { cls: 'ok', text: r.status + ' 可达' };
+    if (r.status < 500) return { cls: 'warn', text: r.status + ' 被拒绝' };
+    return { cls: 'warn', text: r.status + ' 异常' };
+  }
+
+  function renderReachResults(resp) {
+    if (!el.reachResults) return;
+    var rows = (resp && resp.results) || [];
+    var mode = resp && resp.direct ? '直连' : '经 ' + esc(resp && resp.proxy ? resp.proxy : '代理');
+    var html = '<div class="reach-head">' + rows.length + ' 个目标 · ' + mode + '</div>';
+    html += rows.map(function (r) {
+      var p = reachPill(r);
+      var host = '';
+      try { host = new URL(r.url).host; } catch (e) { host = r.url; }
+      return '<div class="reach-row">' +
+        '<span class="reach-name">' + esc(r.name || r.id) + '<span class="reach-host">' + esc(host) + '</span></span>' +
+        '<span class="reach-pill ' + p.cls + '">' + esc(p.text) + '</span>' +
+        '<span class="reach-ms">' + (r.ok ? r.ms + 'ms' : '—') + '</span>' +
+        '</div>';
+    }).join('');
+    el.reachResults.innerHTML = html;
+    el.reachResults.hidden = false;
+  }
+
+  function runReach() {
+    var ids = Object.keys(state.reach).filter(function (id) { return state.reach[id]; });
+    if (!ids.length) {
+      el.reachHint.textContent = '至少选择一个探测目标';
+      return;
+    }
+    el.runReach.disabled = true;
+    el.reachHint.textContent = '探测中…（最多 20 秒）';
+    fetch('/api/reach', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ proxy: (el.reachProxy.value || '').trim(), ids: ids, timeout: 10 })
+    }).then(function (r) {
+      return r.json().then(function (d) {
+        if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+        return d;
+      });
+    }).then(function (d) {
+      renderReachResults(d);
+      el.reachHint.textContent = '完成';
+    }).catch(function (e) {
+      el.reachHint.textContent = '失败：' + ((e && e.message) || e);
+    }).finally(function () {
+      el.runReach.disabled = false;
+    });
+  }
+
+  function renderDoctor(rep) {
+    if (!el.doctorBox) return;
+    if (!rep || !rep.checks) {
+      el.doctorBox.hidden = true;
+      return;
+    }
+    var area = '';
+    var html = '';
+    var sym = { ok: '✓', warn: '!', fail: '✗', skip: '-' };
+    rep.checks.forEach(function (c) {
+      if (c.area !== area) {
+        area = c.area;
+        html += '<div class="doctor-area">' + esc(area) + '</div>';
+      }
+      html += '<div class="doctor-line ' + esc(c.status) + '">' +
+        '<span class="st">' + (sym[c.status] || '·') + '</span>' +
+        '<span class="nm">' + esc(c.name) + '</span>' +
+        '<span class="dt">' + esc(c.detail) + '</span></div>';
+    });
+    var ok = 0, warn = 0, fail = 0, skip = 0;
+    rep.checks.forEach(function (c) {
+      if (c.status === 'ok') ok++;
+      else if (c.status === 'warn') warn++;
+      else if (c.status === 'fail') fail++;
+      else skip++;
+    });
+    html += '<div class="doctor-sum">通过 ' + ok + ' / 关注 ' + warn + ' / 失败 ' + fail + ' / 跳过 ' + skip +
+      (fail ? ' — 存在必须修复项' : (warn ? ' — 可用，有需关注项' : ' — 一致')) + '</div>';
+    el.doctorBox.innerHTML = html;
+    el.doctorBox.hidden = false;
+  }
+
   function renderHelp() {
     var t = state.targets.filter(function (x) { return x.key === state.target; })[0];
     el.targetHelp.textContent = t
@@ -218,6 +490,20 @@
     OPTIONS.forEach(function (o) {
       if (state.options[o.key]) p.set(o.key, 'true');
     });
+    // 安全与一致性：显式传 1/0，避免默认值把用户手动关闭覆盖掉
+    HARDENING.forEach(function (h) {
+      p.set(h.key, state.hardening[h.key] ? '1' : '0');
+    });
+    // 服务出口矩阵
+    var enabled = [];
+    state.serviceDefs.forEach(function (s) {
+      if (state.services[s.id] && state.services[s.id].on) enabled.push(s.id);
+    });
+    p.set('services', enabled.length ? enabled.join(',') : 'off');
+    state.serviceDefs.forEach(function (s) {
+      var st = state.services[s.id];
+      if (st && st.on && st.egress) p.set('egress.' + s.id, st.egress);
+    });
     return p;
   }
 
@@ -243,7 +529,8 @@
         source: state.source, target: state.target, preset: state.preset,
         backend: state.backend, customConfig: state.customConfig,
         include: state.include, exclude: state.exclude, rename: state.rename,
-        filename: state.filename, options: state.options
+        filename: state.filename, options: state.options,
+        hardening: state.hardening, services: state.services
       };
       localStorage.setItem('subclean-form', JSON.stringify(dump));
     } catch (e) { /* 忽略 */ }
@@ -260,6 +547,19 @@
       if (d.options) {
         OPTIONS.forEach(function (o) {
           if (typeof d.options[o.key] === 'boolean') state.options[o.key] = d.options[o.key];
+        });
+      }
+      if (d.hardening) {
+        HARDENING.forEach(function (h) {
+          if (typeof d.hardening[h.key] === 'boolean') state.hardening[h.key] = d.hardening[h.key];
+        });
+      }
+      if (d.services) {
+        Object.keys(d.services).forEach(function (id) {
+          var v = d.services[id];
+          if (v && typeof v === 'object') {
+            state.services[id] = { on: !!v.on, egress: String(v.egress || '') };
+          }
         });
       }
     } catch (e) { /* 忽略 */ }
@@ -326,6 +626,7 @@
           (stale ? '在线规则暂时无法更新，已使用缓存。' : '') +
           (warn ? ' ' + warn : ''), 'ok');
         renderStats(stats);
+        state.lastConfig = text;
         el.previewBox.textContent = text.length > 200000 ? text.slice(0, 200000) + '\n…（预览截断，完整配置请用订阅链接）' : text;
       });
     }).catch(function (err) {
@@ -365,6 +666,36 @@
       setStatus(e.message || '短链生成失败。', 'error');
     }).finally(function () {
       el.shorten.disabled = false;
+    });
+  }
+
+  // ---------- 环境自检 ----------
+
+  function runDoctor() {
+    if (!state.lastConfig) {
+      setStatus('先点「预览转换」生成配置，再自检。', 'error');
+      el.preview.scrollIntoView({ block: 'center' });
+      return;
+    }
+    var expect = '';
+    var claude = state.services['claude'];
+    if (claude && claude.on && claude.egress && claude.egress !== 'direct') {
+      expect = claude.egress;
+    }
+    el.runDoctor.disabled = true;
+    el.doctorHint.textContent = '检查中…';
+    fetch('/api/doctor', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ config: state.lastConfig, expect: expect })
+    }).then(function (r) { return r.json(); }).then(function (rep) {
+      renderDoctor(rep);
+      el.doctorHint.textContent = '配置 + 本机检查完成';
+    }).catch(function (e) {
+      setStatus('自检失败：' + ((e && e.message) || e), 'error');
+      el.doctorHint.textContent = '';
+    }).finally(function () {
+      el.runDoctor.disabled = false;
     });
   }
 
@@ -475,6 +806,100 @@
       refreshLink();
     });
 
+    el.hardening.addEventListener('change', function (e) {
+      var input = e.target.closest('[data-hard]');
+      if (!input) return;
+      state.hardening[input.getAttribute('data-hard')] = input.checked;
+      refreshLink();
+    });
+
+    el.serviceTable.addEventListener('change', function (e) {
+      var on = e.target.closest('[data-svc-on]');
+      if (!on) return;
+      var id = on.getAttribute('data-svc-on');
+      state.services[id] = state.services[id] || { on: false, egress: '' };
+      state.services[id].on = on.checked;
+      on.closest('.service-row').classList.toggle('off', !on.checked);
+      refreshLink();
+    });
+
+    el.serviceTable.addEventListener('click', function (e) {
+      // 打开/关闭自绘下拉
+      var pick = e.target.closest('[data-svc-pick]');
+      if (pick) {
+        e.stopPropagation();
+        var id = pick.getAttribute('data-svc-pick');
+        var menu = el.serviceTable.querySelector('[data-svc-menu="' + id + '"]');
+        var wasOpen = menu && !menu.hidden;
+        closeMenus();
+        if (menu && !wasOpen) {
+          menu.hidden = false;
+          pick.setAttribute('aria-expanded', 'true');
+        }
+        return;
+      }
+      // 选项
+      var opt = e.target.closest('[data-pick]');
+      if (!opt || opt.disabled) return;
+      var sid = opt.getAttribute('data-pick');
+      var val = opt.getAttribute('data-value');
+      state.services[sid] = state.services[sid] || { on: true, egress: '' };
+      state.services[sid].egress = val;
+      var label = el.serviceTable.querySelector('[data-svc-label="' + sid + '"]');
+      if (label) label.textContent = egressLabel(val);
+      closeMenus();
+      refreshLink();
+    });
+
+    document.addEventListener('click', function (e) {
+      if (!e.target.closest('.select-wrap')) closeMenus();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') closeMenus();
+    });
+
+    el.runDoctor.addEventListener('click', runDoctor);
+    // 服务分类选项卡
+    if (el.serviceTabs) {
+      el.serviceTabs.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-svc-tab]');
+        if (!btn) return;
+        state.serviceTab = btn.getAttribute('data-svc-tab');
+        renderServices();
+      });
+    }
+
+    // 选项卡
+    var tabs = el.security.querySelectorAll('.tabs .tab');
+    Array.prototype.forEach.call(tabs, function (btn) {
+      btn.addEventListener('click', function () {
+        var name = btn.getAttribute('data-tab');
+        Array.prototype.forEach.call(tabs, function (b) {
+          var on = b === btn;
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        Array.prototype.forEach.call(el.security.querySelectorAll('.tab-panel'), function (p) {
+          p.hidden = p.getAttribute('data-panel') !== name;
+        });
+      });
+    });
+
+    el.reachTargets.addEventListener('change', function (e) {
+      var input = e.target.closest('[data-reach]');
+      if (!input) return;
+      state.reach[input.getAttribute('data-reach')] = input.checked;
+    });
+    el.runReach.addEventListener('click', runReach);
+    el.reachAll.addEventListener('click', function () {
+      state.serviceDefs.forEach(function (s) { if (s.probe) state.reach[s.id] = true; });
+      renderReachTargets();
+    });
+    el.reachNone.addEventListener('click', function () {
+      state.serviceDefs.forEach(function (s) { if (s.probe) state.reach[s.id] = false; });
+      renderReachTargets();
+    });
+
     el.pickFile.addEventListener('click', function () { el.file.click(); });
     el.file.addEventListener('change', function () {
       var f = el.file.files && el.file.files[0];
@@ -529,6 +954,13 @@
       el.toggleAdvanced.setAttribute('aria-expanded', hidden ? 'true' : 'false');
     });
 
+    el.toggleSecurity.addEventListener('click', function () {
+      var hidden = el.security.hidden;
+      el.security.hidden = !hidden;
+      el.toggleSecurity.textContent = hidden ? '收起' : '展开';
+      el.toggleSecurity.setAttribute('aria-expanded', hidden ? 'true' : 'false');
+    });
+
     el.themeToggle.addEventListener('click', function () {
       var cur = document.documentElement.getAttribute('data-theme');
       var next = cur === 'dark' ? 'light' : 'dark';
@@ -544,6 +976,9 @@
     restoreState();
     syncInputs();
     renderOptions();
+    renderHardening();
+    renderServices();
+    renderReachTargets();
     bind();
     loadMeta();
     refreshLink();

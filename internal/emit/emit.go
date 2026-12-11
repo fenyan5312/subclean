@@ -6,21 +6,22 @@ import (
 	"strings"
 
 	"subclean/internal/model"
+	"subclean/internal/policy"
 	"subclean/internal/rules"
 )
 
 // Target 描述一个输出格式。
 type Target struct {
-	Key         string `json:"key"`
-	Label       string `json:"label"`
-	Group       string `json:"group"`
-	Description string `json:"description"`
-	Keywords    string `json:"keywords,omitempty"`
-	ContentType string `json:"content_type"`
-	Ext         string `json:"ext"`
-	ImportLabel string `json:"import_label,omitempty"`
+	Key          string `json:"key"`
+	Label        string `json:"label"`
+	Group        string `json:"group"`
+	Description  string `json:"description"`
+	Keywords     string `json:"keywords,omitempty"`
+	ContentType  string `json:"content_type"`
+	Ext          string `json:"ext"`
+	ImportLabel  string `json:"import_label,omitempty"`
 	ImportPrefix string `json:"import_prefix,omitempty"`
-	ConfigOnly  bool   `json:"config_only"` // 只有完整配置格式才支持分流
+	ConfigOnly   bool   `json:"config_only"` // 只有完整配置格式才支持分流
 }
 
 // Targets 是全部可选输出格式（顺序即前端展示顺序）。
@@ -151,22 +152,42 @@ type Options struct {
 	ManagedURL    string
 	RulesBaseURL  string
 	Groups        bool // 是否装配分组（仅完整配置格式）
+
+	Hardening     Hardening
+	ServiceConfig policy.Config
+	Services      policy.Result // 由 Render 填充
+}
+
+// Hardening 控制安全与一致性相关的配置项。
+type Hardening struct {
+	DNS         bool // DNS 防泄露（DoH-IP + respect-rules + proxy-server-nameserver）
+	FakeIP      bool // fake-ip 防污染
+	NoIPv6      bool // 禁用 IPv6
+	Sniff       bool // 流量嗅探
+	NTPDirect   bool // NTP 直连
+	Fingerprint bool // TLS 指纹伪装
+	AILock      bool // 出口锁定（store-selected）
+}
+
+// DefaultHardening 是推荐默认值：前六项开，出口锁定按需。
+func DefaultHardening() Hardening {
+	return Hardening{DNS: true, FakeIP: true, NoIPv6: true, Sniff: true, NTPDirect: true, Fingerprint: true}
 }
 
 // Result 是渲染结果。
 type Result struct {
-	Body       []byte
+	Body        []byte
 	ContentType string
-	Ext        string
-	Warnings   []string
+	Ext         string
+	Warnings    []string
 }
 
 var unsupportedByTarget = map[string]map[string]bool{
 	"clash": set(), "singbox": set(model.TypeSSR),
-	"surge":   set(model.TypeVLESS, model.TypeTUIC, model.TypeSSR),
-	"quanx":   set(model.TypeVLESS, model.TypeHysteria2, model.TypeTUIC),
-	"loon":    set(model.TypeTUIC),
-	"plain":   set(),
+	"surge": set(model.TypeVLESS, model.TypeTUIC, model.TypeSSR),
+	"quanx": set(model.TypeVLESS, model.TypeHysteria2, model.TypeTUIC),
+	"loon":  set(model.TypeTUIC),
+	"plain": set(),
 }
 
 func set(items ...string) map[string]bool {
@@ -222,6 +243,10 @@ func Render(target string, nodes []model.Node, plan *rules.Plan, opt Options) (R
 	res := Result{Warnings: []string{}}
 	if droppedUnsupported > 0 {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("已剔除 %d 个当前客户端不支持的节点", droppedUnsupported))
+	}
+	if opt.Groups {
+		opt.Services = policy.Build(nodes, opt.ServiceConfig)
+		res.Warnings = append(res.Warnings, opt.Services.Warnings...)
 	}
 
 	var body []byte

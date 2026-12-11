@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#f5f6f8" />
     <meta name="description" content="订阅清洗台：自部署的订阅聚合、清洗与转换工具。合并订阅、去重改号、选择客户端与分流规则，生成一份干净的配置。" />
-    <title>订阅清洗台 · 在线订阅清洗与转换</title>
+    <title>Xiao9clean · 订阅清洗台</title>
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <script src="theme-init.js"></script>
     <link rel="stylesheet" href="style.css" />
@@ -16,8 +16,8 @@
       <div class="brand">
         <span class="logo" aria-hidden="true"></span>
         <div>
-          <h1>订阅清洗台</h1>
-          <p class="sub">聚合 · 清洗 · 转换，一个二进制搞定</p>
+          <h1>Xiao9clean</h1>
+          <p class="sub">订阅清洗台 · 聚合 · 清洗 · 转换</p>
         </div>
       </div>
       <div class="topbar-right">
@@ -117,6 +117,57 @@
             </div>
           </div>
         </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>安全与一致性</h2>
+            <button class="btn ghost small" id="toggle-security" type="button" aria-expanded="true">收起</button>
+          </div>
+          <div id="security">
+            <h3 class="group-title">防护项</h3>
+            <div id="hardening" class="chips"></div>
+
+            <div class="tabs" role="tablist">
+              <button class="tab active" type="button" role="tab" data-tab="egress" aria-selected="true">服务出口</button>
+              <button class="tab" type="button" role="tab" data-tab="reach" aria-selected="false">可达性测试</button>
+            </div>
+
+            <div class="tab-panel" data-panel="egress">
+              <div id="service-tabs" class="svc-tabs" role="tablist" aria-label="服务分类"></div>
+              <div id="service-table" class="service-table"></div>
+              <p class="field-help">「自动」= 按地区优先级分阶，仅当前地区全部不可用才降级；指定地区 = 锁定该地区，只在该地区内自动切换。</p>
+              <p class="field-help">禁选仅依据平台官方地区清单（已核对 Claude / ChatGPT / Gemini，见 docs/region-policy.md）；未核对的服务不做禁选。</p>
+            </div>
+
+            <div class="tab-panel" data-panel="reach" hidden>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="reach-proxy">内网代理地址（可选）</label>
+                  <input id="reach-proxy" placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:7891" />
+                  <p class="field-help">留空 = 从本机直连探测；填本机代理端口，测「经代理能不能到达平台」。SOCKS5 由代理解析域名，不泄露本地 DNS。</p>
+                </div>
+                <div class="field">
+                  <label>探测目标</label>
+                  <div id="reach-targets" class="chips"></div>
+                  <p class="field-help">默认只测已启用的服务，可手动增减。</p>
+                </div>
+              </div>
+              <div class="row wrap gap top-gap">
+                <button class="btn primary" id="run-reach" type="button">开始测试</button>
+                <button class="btn small" id="reach-all" type="button">全选</button>
+                <button class="btn small" id="reach-none" type="button">清空</button>
+                <span class="hint" id="reach-hint"></span>
+              </div>
+              <div id="reach-results" class="reach-results" hidden></div>
+            </div>
+
+            <div class="row wrap gap top-gap">
+              <button class="btn" id="run-doctor" type="button">环境自检</button>
+              <span class="hint" id="doctor-hint">检查配置项 + 本机时区/NTP/DNS/IPv6/出口</span>
+            </div>
+            <div id="doctor-box" class="doctor-box" hidden></div>
+          </div>
+        </div>
       </section>
 
       <section class="col col-side">
@@ -165,7 +216,7 @@
     </main>
 
     <footer class="footer">
-      <span>订阅清洗台 subclean</span>
+      <span>Xiao9clean</span>
       <span class="dot">·</span>
       <span>单二进制 · 无外部依赖</span>
       <span class="dot">·</span>

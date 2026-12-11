@@ -68,6 +68,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/config", s.handleConfigUpload)
 	mux.HandleFunc("GET /configs/", s.handleConfigGet)
 	mux.HandleFunc("GET /rules/source", s.handleRuleSource)
+	mux.HandleFunc("GET /api/services", s.handleServices)
+	mux.HandleFunc("POST /api/reach", s.handleReach)
+	mux.HandleFunc("GET /api/doctor", s.handleDoctor)
+	mux.HandleFunc("POST /api/doctor", s.handleDoctor)
 	mux.HandleFunc("GET /", s.handleStatic)
 	return s.middleware(mux)
 }

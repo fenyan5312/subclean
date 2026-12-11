@@ -131,33 +131,38 @@ func renderQuanX(nodes []model.Node, plan *rules.Plan, opt Options) ([]byte, err
 
 	groups := resolveGroups(plan.Groups, nodes)
 	b.WriteString("[policy]\n")
-	// 先声明代理，再声明策略组
-	for _, g := range groups {
-		members := make([]string, 0, len(g.Members))
-		for _, m := range g.Members {
+	writeQXGroup := func(name, typ string, members []string, url string, interval, tolerance int) {
+		mapped := make([]string, 0, len(members))
+		for _, m := range members {
 			switch {
 			case m == "DIRECT":
-				members = append(members, "direct")
+				mapped = append(mapped, "direct")
 			case m == "REJECT":
-				members = append(members, "reject")
+				mapped = append(mapped, "reject")
 			default:
-				members = append(members, m)
+				mapped = append(mapped, m)
 			}
 		}
-		if len(members) == 0 {
-			members = append(members, "direct")
+		if len(mapped) == 0 {
+			mapped = append(mapped, "direct")
 		}
-		switch g.Type {
+		switch typ {
 		case "url-test", "fallback":
 			fmt.Fprintf(&b, "url-latency-benchmark=%s, server-tag-regex=^(%s)$, check-interval=%d",
-				g.Name, strings.Join(escapeRegexMembers(members), "|"), maxInt(g.Interval, 60))
-			if g.Tolerance > 0 {
-				fmt.Fprintf(&b, ", tolerance=%d", g.Tolerance)
+				name, strings.Join(escapeRegexMembers(mapped), "|"), maxInt(interval, 60))
+			if tolerance > 0 {
+				fmt.Fprintf(&b, ", tolerance=%d", tolerance)
 			}
 			b.WriteString("\n")
 		default:
-			fmt.Fprintf(&b, "static=%s, %s\n", g.Name, strings.Join(members, ", "))
+			fmt.Fprintf(&b, "static=%s, %s\n", name, strings.Join(mapped, ", "))
 		}
+	}
+	for _, g := range opt.Services.Groups {
+		writeQXGroup(g.Name, g.Type, g.Members, g.URL, g.Interval, g.Tolerance)
+	}
+	for _, g := range groups {
+		writeQXGroup(g.Name, g.Type, g.Members, g.URL, g.Interval, g.Tolerance)
 	}
 	b.WriteString("\n[server_local]\n")
 	for _, n := range nodes {
@@ -166,11 +171,23 @@ func renderQuanX(nodes []model.Node, plan *rules.Plan, opt Options) ([]byte, err
 		}
 	}
 
-	if plan != nil && len(plan.Rules) > 0 {
+	if plan != nil || len(opt.Services.Rules) > 0 {
 		b.WriteString("\n[filter_local]\n")
-		for _, r := range plan.Rules {
-			for _, line := range quanxRuleLine(r, r.Group) {
+		if opt.Hardening.NTPDirect {
+			for _, line := range ntpRules("DIRECT") {
 				b.WriteString(line + "\n")
+			}
+		}
+		for _, r := range opt.Services.Rules {
+			for _, line := range quanxRuleLine(rules.Rule{Type: r.Type, Payload: r.Payload}, r.Group) {
+				b.WriteString(line + "\n")
+			}
+		}
+		if plan != nil {
+			for _, r := range plan.Rules {
+				for _, line := range quanxRuleLine(r, r.Group) {
+					b.WriteString(line + "\n")
+				}
 			}
 		}
 	}

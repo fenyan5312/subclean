@@ -3,8 +3,8 @@ package api
 import (
 	"bytes"
 	"encoding/base64"
-	"errors"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -119,12 +119,15 @@ func TestConvertClash(t *testing.T) {
 	defer sub.Close()
 	_, ts := newApp(t)
 
+	// 关掉硬化与服务分流，单独验证基础方案的分组行为
 	resp, body := post(t, ts.URL+"/api/convert", map[string]any{
-		"target": "clash-verge",
-		"url":    sub.URL + "/base64",
-		"config": "config/ACL4SSR_Mini.ini",
-		"emoji":  true,
-		"udp":    true,
+		"target":   "clash-verge",
+		"url":      sub.URL + "/base64",
+		"config":   "config/ACL4SSR_Mini.ini",
+		"emoji":    true,
+		"udp":      true,
+		"services": "off",
+		"dns":      false, "fakeip": false, "sniff": false, "noipv6": false, "ntp": false, "fp": false,
 	})
 	if resp.StatusCode != 200 {
 		t.Fatalf("status=%d body=%s", resp.StatusCode, body)
@@ -439,4 +442,93 @@ func offlineFetcherForTest() *fetch.Fetcher {
 		MaxBody:     1 << 20,
 		UA:          "subclean-test",
 	}
+}
+
+// TestHardeningAndServiceEgress 验证默认硬化项与按服务锁定出口。
+func TestHardeningAndServiceEgress(t *testing.T) {
+	sub := fakeSubServer(t)
+	defer sub.Close()
+	_, ts := newApp(t)
+
+	resp, body := post(t, ts.URL+"/api/convert", map[string]any{
+		"target":        "clash-verge",
+		"url":           sub.URL + "/plain",
+		"config":        "config/ACL4SSR_Mini.ini",
+		"emoji":         true,
+		"egress.claude": "jp",
+		"egress.x":      "direct",
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, body)
+	}
+	s := string(body)
+	for _, want := range []string{
+		"sniffer:", "respect-rules: true", "ipv6: false",
+		"proxy-server-nameserver", "DST-PORT,123,DIRECT",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("缺少硬化配置: %s", want)
+		}
+	}
+
+	var doc map[string]any
+	if err := yaml.Unmarshal(body, &doc); err != nil {
+		t.Fatalf("YAML 非法: %v", err)
+	}
+	groups, _ := doc["proxy-groups"].([]any)
+	if g := findYAMLGroup(groups, "🤖 Claude"); g == nil {
+		t.Fatal("缺少 Claude 服务组")
+	} else if members := toStrings(g["proxies"]); len(members) == 0 || members[0] != "🇯🇵 日本" {
+		t.Fatalf("Claude 默认出口应为日本，实际 %v", members)
+	}
+	if findYAMLGroup(groups, "🇺🇸 美国") != nil {
+		t.Fatal("没有美国节点时不应生成美国组")
+	}
+	if findYAMLGroup(groups, "🐦 X") != nil {
+		t.Fatal("egress=direct 的服务不应建组")
+	}
+
+	rules := toStrings(doc["rules"])
+	if !hasYAMLRule(rules, "DOMAIN-SUFFIX,claude.ai,🤖 Claude") {
+		t.Errorf("缺少 Claude 分流规则")
+	}
+	if !hasYAMLRule(rules, "DOMAIN-SUFFIX,x.com,DIRECT") {
+		t.Errorf("egress=direct 的规则应指向 DIRECT")
+	}
+}
+
+func findYAMLGroup(groups []any, name string) map[string]any {
+	for _, g := range groups {
+		m, ok := g.(map[string]any)
+		if !ok {
+			continue
+		}
+		if m["name"] == name {
+			return m
+		}
+	}
+	return nil
+}
+
+func toStrings(v any) []string {
+	arr, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(arr))
+	for _, it := range arr {
+		if s, ok := it.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func hasYAMLRule(rules []string, want string) bool {
+	for _, r := range rules {
+		if r == want {
+			return true
+		}
+	}
+	return false
 }

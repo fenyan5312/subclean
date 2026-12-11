@@ -89,6 +89,49 @@ node test/smoke.mjs                      # 真启动二进制 + 假订阅源 + �
 协议兼容性按客户端裁剪（例如 Surge 不支持 vless/tuic/ssr，会自动剔除并计入统计）；
 全部被剔除时返回 422 并说明原因。
 
+### 2.5 安全与一致性
+
+控制台「安全与一致性」里 7 个独立开关，全部映射成 URL 参数；默认勾选前六项：
+
+| 开关 | 参数 | 默认 | 作用 |
+|---|---|---|---|
+| DNS 防泄露 | `dns` | 开 | DoH 全 IP 字面量 + `respect-rules` + `proxy-server-nameserver` |
+| fake-ip 防污染 | `fakeip` | 开 | fake-ip + NTP/局域网/连通性探测排除表 |
+| 禁用 IPv6 | `noipv6` | 开 | Clash `ipv6:false`；sing-box `strategy:ipv4_only` |
+| 流量嗅探 | `sniff` | 开 | TLS/HTTP/QUIC + `parse-pure-ip` |
+| NTP 直连 | `ntp` | 开 | `UDP 123 → DIRECT` + 时间域名绕开 fake-ip |
+| TLS 指纹 | `fp` | 开 | 普通 TLS 节点补 `client-fingerprint: chrome` |
+| 出口锁定 | `ailock` | 关 | `profile.store-selected`，手选出口重启不丢 |
+
+> NTP 走代理会引入时钟漂移，而 VMess/TLS 握手对时间敏感——这是最容易被忽略的“看起来能连但不稳定”根因。
+
+### 2.6 服务出口矩阵
+
+按服务独立选出口，**默认启用全部 21 个服务**（`/api/services` 的 `default_enabled` 即全量）。
+控制台按一级分类分选项卡：**AI / 社媒 / 即时通讯 / 电商**，分类内部再按二级小类分组；切换选项卡不丢勾选与出口选择。
+
+| 分类 | 服务 | 地区约束 |
+|---|---|---|
+| AI | 🤖 Claude | 只允许 Anthropic 支持地区（可在 `egress.claude` 覆盖） |
+| AI | 💬 ChatGPT | 排除 HK/MO/CN/RU/BY（台湾可用） |
+| AI | ✨ Gemini | 排除 CN/RU/BY（港澳台可用） |
+| AI | 🔎 Perplexity · 🧑‍💻 GitHub Copilot | 不禁选 |
+| 社媒 | 🎵 TikTok · 📷 Instagram · 🐦 X · 📘 Facebook · 👽 Reddit | 不禁选 |
+| 即时通讯 | 📲 Telegram · 🟢 WhatsApp | 不禁选 |
+| 电商 | 📦 Amazon · 🏷️ eBay · 🛒 AliExpress · 🧺 Temu · 🇷🇺 Ozon · 🧡 Shopee · 🛍️ TikTok Shop · 🛍 Shopify · 💳 PayPal | 不禁选 |
+
+每个服务生成三层结构：
+
+```
+🤖 Claude        select  →  🇺🇸 美国 / 🇯🇵 日本 / 🇸🇬 新加坡 / 🤖 Claude 自动 / DIRECT
+🇺🇸 美国         url-test → 只含美国节点（同地区内自动切，不跨区）
+🤖 Claude 自动   fallback → 美国 → 日本 → 新加坡（当前地区全挂才降级）
+```
+
+参数：`services=claude,chatgpt,x`（`off` 表示全关，缺省 = 全部）、`egress.claude=jp`（指定地区）、`egress.x=direct`（直连）、`egress.gemini=auto`（优先级自动）。
+
+地区识别靠节点名关键词；识别不出的节点进不了 AI 组（strict 行为），避免把香港节点当美国用。
+
 ---
 
 ## 3. HTTP 接口
@@ -105,6 +148,9 @@ node test/smoke.mjs                      # 真启动二进制 + 假订阅源 + �
 | GET | `/configs/{id}.ini` | 取回上传的 INI |
 | GET | `/api/presets` / `/api/targets` | 方案 / 格式元数据 |
 | GET | `/rules/source?src=` | 规则集转 sing-box source JSON |
+| GET | `/api/services` | 服务清单、可选地区、默认启用集 |
+| GET/POST | `/api/doctor` | 配置 + 本机自检 |
+| POST | `/api/reach` | 从本机或指定代理探测各平台可达性 |
 
 ### 参数（`/sub` 与 `/api/convert` 通用）
 
@@ -115,6 +161,9 @@ node test/smoke.mjs                      # 真启动二进制 + 假订阅源 + �
 | `config` | `config/xxx.ini` / `https://…` / 空（默认内置精简） |
 | `include` `exclude` `rename` | 清洗规则 |
 | `emoji` `udp` `tfo` `sort` `append_type` `scv` `fdn` `expand` `list` `insert` `new_name` | 开关 |
+| `dns` `fakeip` `noipv6` `sniff` `ntp` `fp` `ailock` | 安全与一致性开关（`1`/`0`，默认见 2.5） |
+| `services` | 启用的服务，逗号分隔；`off` 全关 |
+| `egress.<服务>` | `us` / `jp` / … / `auto` / `direct` / `off` |
 | `filename` | 下载文件名 |
 | `ver` | 客户端版本（surge=4/5） |
 
@@ -136,6 +185,12 @@ node test/smoke.mjs                      # 真启动二进制 + 假订阅源 + �
 ```
 subclean -addr :8080 -data ./data
 subclean -version
+
+# 环境自检（配置 + 本机时区/NTP/DNS/IPv6/出口）
+subclean doctor -config config.yaml -expect us
+subclean doctor -url "http://127.0.0.1:8080/sub?target=clash&url=..." -expect jp
+subclean doctor -offline          # 跳过联网检查
+subclean doctor -json             # 机器可读输出
 ```
 
 环境变量：`SUBCLEAN_ADDR`、`SUBCLEAN_DATA`。
@@ -159,6 +214,10 @@ internal/model/        Node 模型 + 9 种协议 URI 还原
 internal/parse/        URI / base64 / Clash YAML / sing-box JSON 解析
 internal/fetch/        并发拉取（超时、体积上限、错误简化）
 internal/clean/        清洗管线 + emoji 表
+internal/region/       节点名 → 国家/地区识别
+internal/policy/       服务出口矩阵（服务 → 地区组 → 规则）
+internal/doctor/       配置 + 本机一致性自检（含 SNTP 客户端）
+internal/reach/        本机/代理 → 平台可达性探测（HTTP + SOCKS5）
 internal/rules/        INI 解析、13 套方案、规则集缓存与降级、embed 数据
 internal/emit/         clash / singbox / surge / quanx / loon / plain 渲染
 internal/store/        短链与上传配置（原子写）
