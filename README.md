@@ -1,4 +1,8 @@
-# 订阅清洗台 · SubClean
+# Xiao9clean · 订阅清洗台
+
+**作者：筱玖** ｜ **官网：<https://www.xiao9.cc>**
+
+![Xiao9clean · 订阅清洗台](docs/assets/promo.png)
 
 > 可自部署的订阅聚合、清洗与转换服务。**一个 Go 二进制**，内嵌控制台与 3.5MB 规则数据，
 > 不依赖数据库、不依赖 Node、不依赖外网规则源。
@@ -132,6 +136,16 @@ node test/smoke.mjs                      # 真启动二进制 + 假订阅源 + �
 
 地区识别靠节点名关键词；识别不出的节点进不了 AI 组（strict 行为），避免把香港节点当美国用。
 
+### 2.7 环境自检与可达性测试
+
+**多内核 doctor**：`subclean doctor` / `GET,POST /api/doctor` 自动识别 Clash YAML、sing-box JSON、Surge、Surfboard、QuantumultX、Loon 六类配置，分别校验 DNS 防泄露、流量嗅探、IPv6、NTP 直连与兜底规则。
+
+**本机侧检查**：时区、SNTP 时钟偏差（>3s 判失败）、系统 DNS、全局 IPv6、出口 IP 与国家一致性。
+
+**WebRTC 泄露**：用 STUN 探测 UDP 出口，与代理出口 IP 不一致即判失败；`-offline` / `offline=1` 可跳过联网项。
+
+**可达性测试**：`POST /api/reach` 从本机或指定 HTTP(S)/SOCKS5 代理并发探测 21 个平台入口，返回状态码与耗时；SOCKS5 把域名交给代理解析，不泄露本地 DNS。
+
 ---
 
 ## 3. HTTP 接口
@@ -256,3 +270,11 @@ test/smoke.mjs         端到端冒烟（真进程 + 假订阅源 + 全矩阵）
 - 不做节点测速/探活，不做计费与用户体系，不做订阅分发鉴权（交给反向代理）。
 - sing-box 不支持 SSR，Surge 不支持 vless/hysteria2/tuic 等，均按能力矩阵剔除。
 - 单进程文件存储；多实例部署时各自独立（共享存储需自行替换 `internal/store`）。
+
+---
+
+## 9. 联系
+
+- 作者：筱玖
+- 官网：<https://www.xiao9.cc>
+- QQ：88574102

@@ -2,8 +2,8 @@
 
 | 项 | 内容 |
 |---|---|
-| 对应 PRD | `PRD.md` v1.1 |
-| 版本 | v1.1（2026-12-12 冻结） |
+| 对应 PRD | `PRD.md` v1.0.0 |
+| 版本 | v1.0.0（2026-12-12 冻结） |
 | 语言/运行时 | Go 1.22+（本机 1.27.0），标准库为主 + `gopkg.in/yaml.v3` |
 | 产物 | 单二进制 `subclean`（内嵌 Web + 规则数据） |
 | 仓库结构 | `cmd/` `internal/` `web/` 三段式 |
@@ -318,7 +318,7 @@ Surge 首行写入 `#!MANAGED-CONFIG <原始 /sub URL> interval=86400`（便于�
 
 ### 9.1 `GET /api/health`
 ```json
-{"ok":true,"engine":{"ok":true,"version":"Xiao9clean v1.1.0"}}
+{"ok":true,"engine":{"ok":true,"version":"Xiao9clean v1.0.0"}}
 ```
 
 ### 9.2 `GET /sub` 与 `POST /api/convert`
@@ -439,7 +439,7 @@ node test/validate.mjs            # YAML/JSON 结构校验（外部视角）
 
 > TDD 要求：**先写用例后写实现**；本次交付时两者同时落地，用例作为回归基线保留。
 
-### 12.4 v1.1 新增用例
+### 12.4 v1.0.0 新增用例
 
 | 文件 | 用例 |
 |---|---|
@@ -447,7 +447,7 @@ node test/validate.mjs            # YAML/JSON 结构校验（外部视角）
 | `api/e2e_test.go` | `TestHardeningAndServiceEgress`：默认硬化字段、Claude 默认出口、direct 不建组、规则指向；`TestOfflineRuleFallback`：断网降级 |
 | `test/smoke.mjs` | 硬化 7 字段、服务组存在性、`egress=direct` 规则、`/api/services`、`/api/doctor` 离线模式、硬化全关 |
 
-### 12.5 v1.1 设计补充
+### 12.5 v1.0.0 设计补充
 
 **硬化块（`internal/emit/hardening.go`）**
 

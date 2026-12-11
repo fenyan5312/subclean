@@ -19,7 +19,7 @@ import (
 	"subclean/internal/doctor"
 )
 
-var version = "Xiao9clean v1.1.0"
+var version = "Xiao9clean v1.0.0"
 
 func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {
