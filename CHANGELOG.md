@@ -1,5 +1,11 @@
 # 更新日志
 
+## Xiao9clean v1.1.1 — 2026-12-12
+
+- 修复 `scripts/install.ps1` 在 Windows PowerShell 5.1 下的解析失败（脚本改为纯 ASCII，避免无 BOM UTF-8 被按 ANSI 读取）。
+- 启动改用 `start.cmd` 转发，带引号的路径与日志重定向在 cmd / PowerShell 下行为一致。
+- 计划任务注册被系统拒绝时自动回退到启动文件夹快捷方式（实测：Access denied → 快捷方式写入成功）。
+
 ## Xiao9clean v1.1.0 — 2026-12-12
 
 ### 新增：安全与一致性（7 个独立开关，默认前六开启）

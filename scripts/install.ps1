@@ -1,11 +1,11 @@
-# Xiao9clean 本地一键安装（Windows / PowerShell 5.1+）
+# Xiao9clean one-shot installer (Windows / PowerShell 5.1+)
 #
-# 用法（普通用户权限即可，不需要管理员）：
+# Usage (normal user, no admin required):
 #   powershell -ExecutionPolicy Bypass -File install.ps1
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -Port 8080 -Dir "$env:LOCALAPPDATA\Xiao9clean"
-#   powershell -ExecutionPolicy Bypass -File install.ps1 -FromSource -Repo "D:\desktop\项目\订阅清洗定制"
+#   powershell -ExecutionPolicy Bypass -File install.ps1 -FromSource -Repo "D:\path\to\subclean"
 #
-# 做四件事：拿到二进制 → 建数据目录 → 注册开机自启 → 启动并验证 /api/health。
+# Steps: get binary -> create data dir -> register autostart -> start -> verify /api/health.
 
 param(
     [int]$Port = 8080,
@@ -18,7 +18,6 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$AppName = "Xiao9clean"
 $Owner = "fenyan5312"
 $RepoName = "subclean"
 
@@ -26,15 +25,15 @@ function Write-Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
 function Write-Ok($msg) { Write-Host "  OK  $msg" -ForegroundColor Green }
 function Write-Warn2($msg) { Write-Host "  !!  $msg" -ForegroundColor Yellow }
 
-# ---------- 1. 目录 ----------
+# ---------- 1. directories ----------
 if (-not $Dir) { $Dir = Join-Path $env:LOCALAPPDATA "Xiao9clean" }
 $BinDir = Join-Path $Dir "bin"
 $DataDir = Join-Path $Dir "data"
 New-Item -ItemType Directory -Force -Path $BinDir, $DataDir | Out-Null
 $Exe = Join-Path $BinDir "subclean.exe"
-Write-Step "安装目录：$Dir"
+Write-Step "Install dir: $Dir"
 
-# ---------- 2. 拿二进制 ----------
+# ---------- 2. get binary ----------
 function Get-Arch {
     switch ($env:PROCESSOR_ARCHITECTURE) {
         "ARM64" { return "arm64" }
@@ -44,22 +43,22 @@ function Get-Arch {
 
 function Build-FromSource($src) {
     if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
-        throw "没找到 go，无法从源码构建。请先安装 Go 1.22+，或不加 -FromSource 用发布包。"
+        throw "Go not found. Install Go 1.22+ first, or drop -FromSource to use the release binary."
     }
-    if (-not $src) { throw "-FromSource 需要同时给 -Repo <项目路径>。" }
-    Write-Step "从源码构建：$src"
+    if (-not $src) { throw "-FromSource requires -Repo <project path>." }
+    Write-Step "Build from source: $src"
     Push-Location $src
     try {
         & go build -o $Exe ./cmd/subclean
-        if ($LASTEXITCODE -ne 0) { throw "go build 失败（exit $LASTEXITCODE）" }
+        if ($LASTEXITCODE -ne 0) { throw "go build failed (exit $LASTEXITCODE)" }
     } finally { Pop-Location }
-    Write-Ok "已构建 $Exe"
+    Write-Ok "Built $Exe"
 }
 
 if ($FromSource) {
     Build-FromSource $Repo
 } elseif (Test-Path $Exe) {
-    Write-Ok "已有二进制，跳过下载：$Exe"
+    Write-Ok "Binary already present, skip download: $Exe"
 } else {
     $arch = Get-Arch
     $asset = "subclean-windows-$arch.exe"
@@ -68,18 +67,18 @@ if ($FromSource) {
         $url = "https://github.com/$Owner/$RepoName/releases/latest/download/$asset"
     }
     if ($Mirror) { $url = $Mirror.TrimEnd("/") + "/" + $url }
-    Write-Step "下载 $asset"
+    Write-Step "Download $asset"
     try {
         Invoke-WebRequest -Uri $url -OutFile $Exe -UseBasicParsing -TimeoutSec 120
-        Write-Ok "已下载 $Exe"
+        Write-Ok "Downloaded $Exe"
     } catch {
-        Write-Warn2 "下载失败：$($_.Exception.Message)"
-        Write-Warn2 "可改用源码安装：install.ps1 -FromSource -Repo <项目路径>"
+        Write-Warn2 "Download failed: $($_.Exception.Message)"
+        Write-Warn2 "Try source install: install.ps1 -FromSource -Repo <project path>"
         throw
     }
 }
 
-# ---------- 3. 启动 ----------
+# ---------- 3. start ----------
 function Test-Health {
     param([int]$p)
     try {
@@ -89,15 +88,21 @@ function Test-Health {
     return $null
 }
 
-$args = "-addr ${Bind}:${Port} -data `"$DataDir`""
+$svcArgs = "-addr " + $Bind + ":" + $Port + " -data `"" + $DataDir + "`""
 $running = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
 if ($running) {
-    Write-Warn2 "端口 $Port 已被占用（PID $($running.OwningProcess)），先复用现有实例验证。"
+    Write-Warn2 "Port $Port already in use (PID $($running.OwningProcess)), reusing it."
 } else {
-    Write-Step "启动服务 $Bind`:$Port"
+    Write-Step "Start service on ${Bind}:${Port}"
     $log = Join-Path $Dir "web.log"
-    $cmd = "`"$Exe`" $args > `"$log`" 2>&1"
-    Start-Process -FilePath $env:ComSpec -ArgumentList "/c", $cmd -WorkingDirectory $Dir -WindowStyle Hidden | Out-Null
+    # Use a small launcher so quoting and log redirection behave the same everywhere.
+    $launcher = Join-Path $Dir "start.cmd"
+    $lines = @(
+        '@echo off',
+        ('"' + $Exe + '" ' + $svcArgs + ' >> "' + $log + '" 2>&1')
+    )
+    Set-Content -Path $launcher -Value $lines -Encoding ASCII
+    Start-Process -FilePath $launcher -WorkingDirectory $Dir -WindowStyle Hidden | Out-Null
     Start-Sleep -Seconds 2
 }
 
@@ -107,38 +112,38 @@ for ($i = 0; $i -lt 15; $i++) {
     if ($health) { break }
     Start-Sleep -Milliseconds 700
 }
-if (-not $health) { throw "服务没有起来，看日志：$(Join-Path $Dir 'web.log')" }
-Write-Ok "健康检查通过：$health"
+if (-not $health) { throw "Service did not start. Check log: $(Join-Path $Dir 'web.log')" }
+Write-Ok "Health check passed: $health"
 
-# ---------- 4. 开机自启 ----------
+# ---------- 4. autostart ----------
 $taskName = "Xiao9clean"
 try {
     $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if ($existing) { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false }
-    $action = New-ScheduledTaskAction -Execute $Exe -Argument $args -WorkingDirectory $Dir
+    $action = New-ScheduledTaskAction -Execute (Join-Path $Dir 'start.cmd') -WorkingDirectory $Dir
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Description "Xiao9clean 订阅清洗台（本地）" | Out-Null
-    Write-Ok "已注册计划任务：$taskName（登录时自启）"
+    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Description "Xiao9clean local subscription cleaner" | Out-Null
+    Write-Ok "Scheduled task registered: $taskName (start at logon)"
 } catch {
-    Write-Warn2 "计划任务注册失败（$($_.Exception.Message)），改用启动文件夹快捷方式。"
+    Write-Warn2 "Scheduled task failed ($($_.Exception.Message)), falling back to Startup shortcut."
     try {
         $startup = [Environment]::GetFolderPath("Startup")
         $ws = New-Object -ComObject WScript.Shell
         $lnk = $ws.CreateShortcut((Join-Path $startup "Xiao9clean.lnk"))
         $lnk.TargetPath = $Exe
-        $lnk.Arguments = $args
+        $lnk.Arguments = $svcArgs
         $lnk.WorkingDirectory = $Dir
         $lnk.Save()
-        Write-Ok "已写入启动文件夹：$(Join-Path $startup 'Xiao9clean.lnk')"
+        Write-Ok "Startup shortcut written: $(Join-Path $startup 'Xiao9clean.lnk')"
     } catch {
-        Write-Warn2 "自启也没配上，需要时手动运行：$Exe $args"
+        Write-Warn2 "Autostart not configured. Run manually: $Exe $svcArgs"
     }
 }
 
 Write-Host ""
-Write-Host "安装完成" -ForegroundColor Green
-Write-Host "  访问地址 : http://${Bind}:${Port}"
-Write-Host "  程序     : $Exe"
-Write-Host "  数据目录 : $DataDir"
-Write-Host "  日志     : $(Join-Path $Dir 'web.log')"
+Write-Host "Install complete" -ForegroundColor Green
+Write-Host "  URL     : http://${Bind}:${Port}"
+Write-Host "  Binary  : $Exe"
+Write-Host "  Data    : $DataDir"
+Write-Host "  Log     : $(Join-Path $Dir 'web.log')"
