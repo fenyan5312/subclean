@@ -123,8 +123,9 @@ func renderQuanX(nodes []model.Node, plan *rules.Plan, opt Options) ([]byte, err
 	fmt.Fprintf(&b, "# 订阅清洗台 subclean — 自动生成，节点数: %d\n\n", len(nodes))
 
 	b.WriteString("[general]\n")
-	b.WriteString("server_check_url=http://www.gstatic.com/generate_204\n")
-	b.WriteString("network_check_url=http://www.gstatic.com/generate_204\n\n")
+	probe := probeURL(opt, plan)
+	fmt.Fprintf(&b, "server_check_url=%s\n", probe)
+	fmt.Fprintf(&b, "network_check_url=%s\n\n", probe)
 
 	b.WriteString("[dns]\n")
 	b.WriteString("server=223.5.5.5\nserver=119.29.29.29\n\n")

@@ -33,7 +33,7 @@
             <h2>订阅来源</h2>
             <span class="hint">最多 64 个，换行或竖线分隔</span>
           </div>
-          <textarea id="source" spellcheck="false" placeholder="粘贴订阅地址或节点链接&#10;https://example.com/api/v1/client/subscribe?token=...&#10;ss://...#节点名&#10;vmess://...#节点名"></textarea>
+          <textarea id="source" spellcheck="false" placeholder="粘贴订阅地址或节点链接&#10;https://example.com/api/v1/client/subscribe?token=...&#10;127.0.0.1:25500/sub?token=...  （本机聚合器，可不写 http://）&#10;C:\\subs\\list.txt  （本地清单，一行一条订阅）&#10;ss://...#节点名"></textarea>
           <div class="row wrap gap">
             <button class="btn" id="pick-file" type="button">导入文件</button>
             <input id="file" type="file" accept=".txt,.yaml,.yml,.json,.conf,text/*" hidden />
@@ -91,6 +91,11 @@
                 <label for="filename">输出文件名</label>
                 <input id="filename" placeholder="默认：config" />
                 <p class="field-help">仅影响下载时的文件名。</p>
+              </div>
+              <div class="field">
+                <label for="healthcheck">测速地址</label>
+                <input id="healthcheck" placeholder="留空：Cloudflare 204（不依赖 Google）" />
+                <p class="field-help">策略组探活用的 204 地址。留空用内置优化值；填 google 还原 ACL4SSR 的 gstatic。</p>
               </div>
             </div>
 

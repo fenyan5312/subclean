@@ -11,9 +11,10 @@ import (
 
 // Config 是服务出口策略的输入。
 type Config struct {
-	Enabled []string          // 启用的服务 id；空 = 默认集；off/none = 全关
-	Egress  map[string]string // 服务 id → us / jp / auto / direct / off
-	Lock    bool              // 是否写入 store-selected（由渲染层消费）
+	Enabled     []string          // 启用的服务 id；空 = 默认集；off/none = 全关
+	Egress      map[string]string // 服务 id → us / jp / auto / direct / off
+	Lock        bool              // 是否写入 store-selected（由渲染层消费）
+	Healthcheck string            // 测速地址；空 = 用本包默认值（gstatic）
 }
 
 // Group 是渲染层可直接消费的代理组。
@@ -66,6 +67,17 @@ func (c Config) EnabledIDs() []string {
 		out = append(out, id)
 	}
 	return out
+}
+
+// defaultProbeURL 是策略层内置的测速地址（保持与 ACL4SSR 一致）。
+const defaultProbeURL = "http://www.gstatic.com/generate_204"
+
+// probeURL 返回本次装配使用的测速地址。
+func probeURL(cfg Config) string {
+	if v := strings.TrimSpace(cfg.Healthcheck); v != "" {
+		return v
+	}
+	return defaultProbeURL
 }
 
 // Build 生成服务组与规则。nodes 必须是已按目标客户端裁剪过的节点。
@@ -127,7 +139,7 @@ func Build(nodes []model.Node, cfg Config) Result {
 			Name:      r.Flag + " " + r.Name,
 			Type:      "url-test",
 			Members:   members,
-			URL:       "http://www.gstatic.com/generate_204",
+			URL:       probeURL(cfg),
 			Interval:  600,
 			Tolerance: 50,
 		})
@@ -184,7 +196,7 @@ func Build(nodes []model.Node, cfg Config) Result {
 				Name:      autoName,
 				Type:      "fallback",
 				Members:   flat,
-				URL:       "http://www.gstatic.com/generate_204",
+				URL:       probeURL(cfg),
 				Interval:  600,
 				Tolerance: 50,
 			})

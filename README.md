@@ -42,6 +42,43 @@ go vet ./... && go test ./... -count=1   # 单元 + 接口 + 契约测试
 node test/smoke.mjs                      # 真启动二进制 + 假订阅源 + 全矩阵冒烟
 ```
 
+### 1.1 本地部署（127.0.0.1）
+
+**一键安装**（不用管理员权限，默认只监听 `127.0.0.1:8080`，登录时自启）：
+
+```powershell
+# Windows
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
+```
+
+```bash
+# Linux / macOS
+bash ./scripts/install.sh
+```
+
+**发给 AI 装**：把 [`INSTALL-AI.md`](INSTALL-AI.md) 里那一段直接发给能执行命令的 AI，它会自己装好并回报验收结果。
+
+**导入本地聚合的多种订阅**：`url` 支持本机地址与本地文件，多个用 `|` 或换行分隔。
+
+| 写法 | 说明 |
+|---|---|
+| `127.0.0.1:25500/sub?token=x` | 本机订阅聚合器/转换器，不写 `http://` 也会自动补 |
+| 多个本地地址 | 用竖线或换行分隔，合并成一份配置 |
+| `file:///C:/subs/list.txt` / `C:\subs\list.txt` | 本地清单文件，一行一条订阅地址，自动展开合并 |
+
+清单文件示例（`#` 开头为注释）：
+
+```
+# 我的本地订阅清单
+http://127.0.0.1:25500/sub?token=airport-a
+http://127.0.0.1:25500/sub?token=airport-b
+https://example.com/api/v1/client/subscribe?token=c
+```
+
+命令行等价：`http://127.0.0.1:8080/sub?target=clash&url=file:///C:/subs/list.txt`
+
+> 默认只绑回环地址。要跨设备导入，用 `-addr 0.0.0.0:8080` 显式放开，并在防火墙里只允许可信网段。
+
 ---
 
 ## 2. 功能
@@ -180,6 +217,7 @@ node test/smoke.mjs                      # 真启动二进制 + 假订阅源 + �
 | `egress.<服务>` | `us` / `jp` / … / `auto` / `direct` / `off` |
 | `filename` | 下载文件名 |
 | `ver` | 客户端版本（surge=4/5） |
+| `healthcheck` | 策略组测速地址。缺省 `https://cp.cloudflare.com/generate_204`（不依赖 Google）；`google` 还原 ACL4SSR 的 `http://www.gstatic.com/generate_204`；`cn` 用小米 204；`keep` 保留方案自带；也可直接填 http(s) 地址 |
 
 ### 错误语义
 

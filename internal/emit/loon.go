@@ -112,8 +112,9 @@ func renderLoon(nodes []model.Node, plan *rules.Plan, opt Options) ([]byte, erro
 	fmt.Fprintf(&b, "# 订阅清洗台 subclean — 自动生成，节点数: %d\n\n", len(nodes))
 
 	b.WriteString("[General]\n")
-	b.WriteString("internet-test-url = http://www.gstatic.com/generate_204\n")
-	b.WriteString("proxy-test-url = http://www.gstatic.com/generate_204\n")
+	probe := probeURL(opt, plan)
+	fmt.Fprintf(&b, "internet-test-url = %s\n", probe)
+	fmt.Fprintf(&b, "proxy-test-url = %s\n", probe)
 	b.WriteString("ipv6 = false\n\n")
 
 	b.WriteString("[Proxy]\n")

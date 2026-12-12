@@ -24,6 +24,18 @@
 - 出口可覆盖：`egress.<服务>` = 地区码 / `auto` / `direct` / `off`；禁选地区会被后端兜底回退并告警。
 - Clash、sing-box、Surge、Surfboard、QuantumultX、Loon 均已接入。
 
+### 优化：策略组测速地址不再依赖 Google
+
+- 生成的 url-test / fallback / load-balance 组默认改用 `https://cp.cloudflare.com/generate_204`：全球 anycast、国内可达、走 HTTPS，不再卡在 `www.gstatic.com`。
+- 新增 `healthcheck` 参数：`google` 还原 ACL4SSR 原版 `http://www.gstatic.com/generate_204`，`cn` 用小米 204，`keep` 保留方案自带，也可直接填任意 http(s) 地址；控制台「进阶设置 → 测速地址」可填。
+
+### 新增：本地部署与本地聚合导入
+
+- 新增 `scripts/install.ps1` / `scripts/install.sh`：普通用户权限即可装好，默认只绑 `127.0.0.1:8080`，建数据目录、注册开机自启、启动并验证 `/api/health`。
+- 新增 `INSTALL-AI.md`：把里面那段直接发给能执行命令的 AI，它会自己装好并回报验收输出。
+- 本地来源支持：`127.0.0.1:25500/sub?token=x` 自动补 `http://`；`file:///C:/subs/list.txt` 或 `C:\subs\list.txt` 读本地文件；清单文件（一行一条订阅）自动展开合并；`url` 仍支持 `|` 多来源。
+- 带空格的本地路径不再被空格拆分。
+
 ### 新增：环境自检
 
 - CLI：`subclean doctor -config <文件> | -url <订阅> -expect <地区> -offline -json`。

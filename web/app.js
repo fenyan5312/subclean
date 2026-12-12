@@ -39,6 +39,7 @@
     exclude: '',
     rename: '',
     filename: '',
+    healthcheck: '',
     options: {},
     hardening: {},
     services: {},
@@ -62,7 +63,7 @@
     [
       'source', 'target-search', 'target-list', 'target-help',
       'preset-search', 'preset-list', 'preset-help',
-      'include', 'exclude', 'rename', 'filename',
+      'include', 'exclude', 'rename', 'filename', 'healthcheck',
       'options', 'backend', 'custom-config', 'upload-config', 'config-file', 'upload-result',
       'link', 'link-bytes', 'preview', 'copy-link', 'shorten', 'import',
       'short-box', 'short-url', 'copy-short', 'status', 'stats', 'preview-box',
@@ -487,6 +488,7 @@
     if ((state.exclude || '').trim()) p.set('exclude', state.exclude.trim());
     if ((state.rename || '').trim()) p.set('rename', state.rename.trim());
     if ((state.filename || '').trim()) p.set('filename', state.filename.trim());
+    if ((state.healthcheck || '').trim()) p.set('healthcheck', state.healthcheck.trim());
     OPTIONS.forEach(function (o) {
       if (state.options[o.key]) p.set(o.key, 'true');
     });
@@ -529,7 +531,7 @@
         source: state.source, target: state.target, preset: state.preset,
         backend: state.backend, customConfig: state.customConfig,
         include: state.include, exclude: state.exclude, rename: state.rename,
-        filename: state.filename, options: state.options,
+        filename: state.filename, healthcheck: state.healthcheck, options: state.options,
         hardening: state.hardening, services: state.services
       };
       localStorage.setItem('subclean-form', JSON.stringify(dump));
@@ -541,7 +543,7 @@
       var raw = localStorage.getItem('subclean-form');
       if (!raw) return;
       var d = JSON.parse(raw);
-      ['source', 'target', 'preset', 'backend', 'customConfig', 'include', 'exclude', 'rename', 'filename'].forEach(function (k) {
+      ['source', 'target', 'preset', 'backend', 'customConfig', 'include', 'exclude', 'rename', 'filename', 'healthcheck'].forEach(function (k) {
         if (typeof d[k] === 'string') state[k] = d[k];
       });
       if (d.options) {
@@ -571,6 +573,7 @@
     el.exclude.value = state.exclude;
     el.rename.value = state.rename;
     el.filename.value = state.filename;
+    el.healthcheck.value = state.healthcheck;
     el.backend.value = state.backend;
     el.customConfig.value = state.customConfig;
   }
@@ -775,6 +778,7 @@
     el.exclude.addEventListener('input', function () { state.exclude = el.exclude.value; refreshLink(); });
     el.rename.addEventListener('input', function () { state.rename = el.rename.value; refreshLink(); });
     el.filename.addEventListener('input', function () { state.filename = el.filename.value; refreshLink(); });
+    el.healthcheck.addEventListener('input', function () { state.healthcheck = el.healthcheck.value; refreshLink(); });
     el.backend.addEventListener('input', function () { state.backend = el.backend.value; refreshLink(); });
     el.customConfig.addEventListener('input', function () { state.customConfig = el.customConfig.value; refreshLink(); });
 

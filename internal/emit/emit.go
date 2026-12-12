@@ -151,11 +151,27 @@ type Options struct {
 	Version       string
 	ManagedURL    string
 	RulesBaseURL  string
-	Groups        bool // 是否装配分组（仅完整配置格式）
+	Groups        bool   // 是否装配分组（仅完整配置格式）
+	Healthcheck   string // 测速地址；空表示用策略层默认值
 
 	Hardening     Hardening
 	ServiceConfig policy.Config
 	Services      policy.Result // 由 Render 填充
+}
+
+// probeURL 返回本次渲染使用的测速地址：显式参数 > 方案里第一个非空组地址 > 内置默认。
+func probeURL(opt Options, plan *rules.Plan) string {
+	if v := strings.TrimSpace(opt.Healthcheck); v != "" {
+		return v
+	}
+	if plan != nil {
+		for _, g := range plan.Groups {
+			if v := strings.TrimSpace(g.URL); v != "" {
+				return v
+			}
+		}
+	}
+	return "http://www.gstatic.com/generate_204"
 }
 
 // Hardening 控制安全与一致性相关的配置项。
@@ -245,6 +261,10 @@ func Render(target string, nodes []model.Node, plan *rules.Plan, opt Options) (R
 		res.Warnings = append(res.Warnings, fmt.Sprintf("已剔除 %d 个当前客户端不支持的节点", droppedUnsupported))
 	}
 	if opt.Groups {
+		if opt.ServiceConfig.Healthcheck == "" {
+			opt.ServiceConfig.Healthcheck = opt.Healthcheck
+		}
+		opt.Services = policy.Build(nodes, opt.ServiceConfig)
 		opt.Services = policy.Build(nodes, opt.ServiceConfig)
 		res.Warnings = append(res.Warnings, opt.Services.Warnings...)
 	}
