@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -52,6 +53,9 @@ type Params struct {
 	Insert     bool
 	NewName    bool
 
+	// 健康检查（测速）地址。留空表示用内置优化默认；google 表示 ACL4SSR 原版行为。
+	Healthcheck string
+
 	// 安全与一致性
 	DNS         bool
 	FakeIP      bool
@@ -77,25 +81,26 @@ func boolParam(v string) bool {
 // ParseParams 从 query 解析参数（POST JSON 也会转成 url.Values 复用）。
 func ParseParams(q url.Values) Params {
 	return Params{
-		Target:     strings.TrimSpace(q.Get("target")),
-		URL:        q.Get("url"),
-		Config:     strings.TrimSpace(q.Get("config")),
-		Include:    q.Get("include"),
-		Exclude:    q.Get("exclude"),
-		Rename:     q.Get("rename"),
-		Filename:   strings.TrimSpace(q.Get("filename")),
-		Ver:        strings.TrimSpace(q.Get("ver")),
-		Emoji:      boolParam(q.Get("emoji")),
-		UDP:        boolParam(q.Get("udp")),
-		TFO:        boolParam(q.Get("tfo")),
-		Sort:       boolParam(q.Get("sort")),
-		AppendType: boolParam(q.Get("append_type")),
-		SCV:        boolParam(q.Get("scv")),
-		FDN:        boolParam(q.Get("fdn")),
-		Expand:     boolParam(q.Get("expand")),
-		List:       boolParam(q.Get("list")),
-		Insert:     boolParam(q.Get("insert")),
-		NewName:    boolParam(q.Get("new_name")),
+		Target:      strings.TrimSpace(q.Get("target")),
+		URL:         q.Get("url"),
+		Config:      strings.TrimSpace(q.Get("config")),
+		Include:     q.Get("include"),
+		Exclude:     q.Get("exclude"),
+		Rename:      q.Get("rename"),
+		Filename:    strings.TrimSpace(q.Get("filename")),
+		Ver:         strings.TrimSpace(q.Get("ver")),
+		Emoji:       boolParam(q.Get("emoji")),
+		UDP:         boolParam(q.Get("udp")),
+		TFO:         boolParam(q.Get("tfo")),
+		Sort:        boolParam(q.Get("sort")),
+		AppendType:  boolParam(q.Get("append_type")),
+		SCV:         boolParam(q.Get("scv")),
+		FDN:         boolParam(q.Get("fdn")),
+		Expand:      boolParam(q.Get("expand")),
+		List:        boolParam(q.Get("list")),
+		Insert:      boolParam(q.Get("insert")),
+		NewName:     boolParam(q.Get("new_name")),
+		Healthcheck: strings.TrimSpace(q.Get("healthcheck")),
 
 		DNS:         boolDefault(q, "dns", true),
 		FakeIP:      boolDefault(q, "fakeip", true),
@@ -129,16 +134,73 @@ func parseEgress(q url.Values) map[string]string {
 	return out
 }
 
-// SplitSources 拆分来源（换行 / 竖线 / 空白）。
+// 健康检查地址默认值与兼容值。
+//
+// 默认用 Cloudflare 的 204 端点：全球 anycast、国内可达、走 HTTPS（避免 80 端口被运营商劫持），
+// 也不再依赖 Google。要回到 ACL4SSR 原版行为传 healthcheck=google。
+const (
+	defaultHealthcheck = "https://cp.cloudflare.com/generate_204"
+	googleHealthcheck  = "http://www.gstatic.com/generate_204"
+	cnHealthcheck      = "http://connect.rom.miui.com/generate_204"
+)
+
+// ResolveHealthcheck 把 healthcheck 参数归一成具体 URL；返回空串表示保留方案自带地址。
+func ResolveHealthcheck(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "default", "auto", "cloudflare", "cf":
+		return defaultHealthcheck
+	case "google", "gstatic", "legacy", "acl4ssr":
+		return googleHealthcheck
+	case "cn", "miui", "domestic":
+		return cnHealthcheck
+	case "keep", "preset", "off", "none":
+		return ""
+	}
+	v := strings.TrimSpace(raw)
+	if strings.HasPrefix(v, "http://") || strings.HasPrefix(v, "https://") {
+		return v
+	}
+	return defaultHealthcheck
+}
+
+// applyHealthcheck 把测速地址写进所有需要探活的策略组（url-test / fallback / load-balance）。
+func applyHealthcheck(plan *rules.Plan, healthcheckURL string) {
+	if plan == nil || healthcheckURL == "" {
+		return
+	}
+	for i := range plan.Groups {
+		switch plan.Groups[i].Type {
+		case "url-test", "fallback", "load-balance":
+			plan.Groups[i].URL = healthcheckURL
+		}
+	}
+}
+
+// SplitSources 拆分来源（换行 / 竖线 / 制表符 / 空格）。
+//
+// 本地路径（`C:\a b\x.txt`、`/home/me/a b.txt`）里的空格不会被当成分隔符，
+// 否则带空格的目录无法导入。
 func SplitSources(s string) []string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
-	fields := strings.FieldsFunc(s, func(r rune) bool {
-		return r == '\n' || r == '|' || r == '\t' || r == ' '
-	})
-	out := make([]string, 0, len(fields))
-	for _, f := range fields {
-		if f = strings.TrimSpace(f); f != "" {
-			out = append(out, f)
+	out := make([]string, 0, 8)
+	add := func(v string) {
+		if v = NormalizeSource(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	for _, line := range strings.Split(s, "\n") {
+		for _, part := range strings.Split(line, "|") {
+			part = strings.TrimSpace(strings.ReplaceAll(part, "\t", " "))
+			if part == "" {
+				continue
+			}
+			if isWindowsPath(part) || strings.HasPrefix(part, "/") || strings.HasPrefix(strings.ToLower(part), "file://") {
+				add(part)
+				continue
+			}
+			for _, f := range strings.Fields(part) {
+				add(f)
+			}
 		}
 	}
 	return out
@@ -146,12 +208,15 @@ func SplitSources(s string) []string {
 
 func validSource(s string) bool {
 	l := strings.ToLower(s)
-	for _, p := range []string{"http://", "https://", "ss://", "ssr://", "vmess://", "vless://", "trojan://", "hysteria2://", "hy2://", "tuic://", "socks5://", "socks://"} {
+	if strings.HasPrefix(l, "file://") {
+		return true
+	}
+	for _, p := range nodeSchemes {
 		if strings.HasPrefix(l, p) {
 			return true
 		}
 	}
-	return false
+	return fetch.IsHTTP(s)
 }
 
 // Stats 是本次转换的完整统计。
@@ -190,22 +255,85 @@ func (s *Server) Convert(ctx context.Context, p Params, baseURL string) (emit.Re
 	}
 	stats.Sources = len(sources)
 
-	// 1) 拉取 http(s) 来源
+	// 1) 来源预处理：本地文件读盘；文件/接口返回的「订阅清单」展开成多条订阅
+	inline := map[string][]byte{}      // file:// → 内容
+	inlineLabel := map[string]string{} // file:// → 展示名
+	listSources := map[string]bool{}   // 这一条本身是清单，不直接解析
+	seen := map[string]bool{}          // 已登记过的 URL
 	var httpSources []string
+	var extra []string // 由清单展开出来的订阅
+
 	for _, src := range sources {
-		if fetch.IsHTTP(src) {
+		if IsFileSource(src) {
+			body, path, err := ReadLocalSource(src, 8<<20)
+			if err != nil {
+				stats.SourcesFailed++
+				stats.Warnings = append(stats.Warnings, err.Error())
+				continue
+			}
+			if list := ExtractSubscriptionList(body); len(list) > 0 {
+				listSources[src] = true
+				stats.Warnings = append(stats.Warnings, fmt.Sprintf("本地清单 %s：展开 %d 条订阅", filepath.Base(path), len(list)))
+				for _, u := range list {
+					if !seen[u] && len(httpSources) < 64 {
+						seen[u] = true
+						httpSources = append(httpSources, u)
+						extra = append(extra, u)
+					}
+				}
+				continue
+			}
+			inline[src] = body
+			inlineLabel[src] = filepath.Base(path)
+			continue
+		}
+		if fetch.IsHTTP(src) && !seen[src] {
+			seen[src] = true
 			httpSources = append(httpSources, src)
 		}
 	}
+
+	// 2) 拉取 http(s)；返回内容若是一份「订阅清单」再展开一层（本地聚合器常见）
 	results := s.Fetcher.FetchAll(ctx, httpSources)
 	bodyByURL := make(map[string]fetch.Result, len(results))
 	for _, r := range results {
 		bodyByURL[r.URL] = r
 	}
+	var more []string
+	for _, r := range results {
+		if !r.OK() {
+			continue
+		}
+		if list := ExtractSubscriptionList(r.Body); len(list) > 0 {
+			listSources[r.URL] = true
+			for _, u := range list {
+				if !seen[u] && len(more) < 32 {
+					seen[u] = true
+					more = append(more, u)
+					extra = append(extra, u)
+				}
+			}
+		}
+	}
+	if len(more) > 0 {
+		stats.Warnings = append(stats.Warnings, fmt.Sprintf("来源里含订阅清单，已展开 %d 条", len(more)))
+		for _, r := range s.Fetcher.FetchAll(ctx, more) {
+			bodyByURL[r.URL] = r
+		}
+	}
 
-	// 2) 解析
+	// 3) 解析
 	var all []model.Node
 	for _, src := range sources {
+		if body, ok := inline[src]; ok {
+			pr := parse.ParseContent(body, inlineLabel[src])
+			all = append(all, pr.Nodes...)
+			stats.Warnings = append(stats.Warnings, pr.Warnings...)
+			continue
+		}
+		if listSources[src] {
+			continue
+		}
 		if fetch.IsHTTP(src) {
 			r := bodyByURL[src]
 			if !r.OK() {
@@ -226,6 +354,18 @@ func (s *Server) Convert(ctx context.Context, p Params, baseURL string) (emit.Re
 		}
 		n.Source = "直链节点"
 		all = append(all, *n)
+	}
+
+	// 展开出来的订阅同样参与合并
+	for _, u := range extra {
+		r := bodyByURL[u]
+		if !r.OK() {
+			stats.Warnings = append(stats.Warnings, fmt.Sprintf("清单里的 %s 拉取失败：%v", r.Host, r.Err))
+			continue
+		}
+		pr := parse.ParseContent(r.Body, r.Host)
+		all = append(all, pr.Nodes...)
+		stats.Warnings = append(stats.Warnings, pr.Warnings...)
 	}
 	stats.Parsed = len(all)
 
@@ -272,6 +412,10 @@ func (s *Server) Convert(ctx context.Context, p Params, baseURL string) (emit.Re
 		plan = built
 		stats.RuleCacheStale = st.Stale
 		stats.Warnings = append(stats.Warnings, st.Warnings...)
+		stats.Warnings = append(stats.Warnings, st.Warnings...)
+
+		// 测速地址：默认改成不依赖 Google 的 204 端点；healthcheck=google 可还原 ACL4SSR 原行为。
+		applyHealthcheck(plan, ResolveHealthcheck(p.Healthcheck))
 	}
 
 	// 5) 渲染
@@ -293,6 +437,7 @@ func (s *Server) Convert(ctx context.Context, p Params, baseURL string) (emit.Re
 		ManagedURL:    managedURL(p, baseURL),
 		RulesBaseURL:  baseURL,
 		Groups:        isConfigTarget(p.Target),
+		Healthcheck:   ResolveHealthcheck(p.Healthcheck),
 		Hardening: emit.Hardening{
 			DNS:         p.DNS,
 			FakeIP:      p.FakeIP,
@@ -303,9 +448,10 @@ func (s *Server) Convert(ctx context.Context, p Params, baseURL string) (emit.Re
 			AILock:      p.AILock,
 		},
 		ServiceConfig: policy.Config{
-			Enabled: splitList(p.Services),
-			Egress:  p.Egress,
-			Lock:    p.AILock,
+			Enabled:     splitList(p.Services),
+			Egress:      p.Egress,
+			Lock:        p.AILock,
+			Healthcheck: ResolveHealthcheck(p.Healthcheck),
 		},
 	}
 	res, err := emit.Render(p.Target, nodes, plan, opt)
@@ -343,6 +489,9 @@ func managedURL(p Params, baseURL string) string {
 	q.Set("url", strings.Join(SplitSources(p.URL), "|"))
 	if p.Config != "" {
 		q.Set("config", p.Config)
+	}
+	if v := strings.TrimSpace(p.Healthcheck); v != "" {
+		q.Set("healthcheck", v)
 	}
 	for k, v := range map[string]bool{
 		"emoji": p.Emoji, "udp": p.UDP, "tfo": p.TFO, "sort": p.Sort,
